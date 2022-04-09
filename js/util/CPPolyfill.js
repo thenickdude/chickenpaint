@@ -56,33 +56,33 @@ export function setCanvasInterpolation(canvasContext, enabled) {
 }
 
 export function isEventSupported(eventName) {
-	let
-		isSupported = eventName in window;
+    let
+        isSupported = eventName in window;
 
-	if (!isSupported) {
-		let
-			el = document.createElement('div');
-		el.setAttribute(eventName, 'return;');
+    if (!isSupported) {
+        let
+            el = document.createElement('div');
+        el.setAttribute(eventName, 'return;');
 
-		isSupported = typeof el[eventName] == 'function';
-	}
+        isSupported = typeof el[eventName] == 'function';
+    }
 
-	return isSupported;
+    return isSupported;
 }
 
 export function isDocumentEventSupported(eventName) {
-	let
-		isSupported = eventName in document;
+    let
+        isSupported = eventName in document;
 
-	if (!isSupported) {
-		let
-			el = document.createElement('div');
-		el.setAttribute(eventName, 'return;');
+    if (!isSupported) {
+        let
+            el = document.createElement('div');
+        el.setAttribute(eventName, 'return;');
 
-		isSupported = typeof el[eventName] == 'function';
-	}
+        isSupported = typeof el[eventName] == 'function';
+    }
 
-	return isSupported;
+    return isSupported;
 }
 
 export function isCanvasSupported(){

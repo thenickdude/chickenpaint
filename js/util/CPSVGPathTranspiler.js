@@ -29,13 +29,13 @@ import CPVector from './CPVector.js';
  * @param {string} path
  */
 export default function CPSVGPathTranspiler(path) {
-	var
+	let
 		lines = [],
 		cursorX = 0, cursorY = 0,
 		bezierStartX, bezierStartY, bezierControlX, bezierControlY, bezierEndX, bezierEndY;
 
 	while (path.length > 0) {
-		var
+		let
 			command = path.match(/\s*([a-zA-Z])((?:\s*(-?\d+(?:\.\d+)?)*)*)/),
 			argument;
 
@@ -89,7 +89,7 @@ export default function CPSVGPathTranspiler(path) {
 				cursorY = bezierEndY;
 			break;
 			case 't':
-				var
+				let
 					oldBezierStart = {x: bezierStartX, y: bezierStartY},
 					oldControlPoint = {x: bezierControlX, y: bezierControlY},
 					oldControlVector = CPVector.subtractPoints(oldControlPoint, oldBezierStart),

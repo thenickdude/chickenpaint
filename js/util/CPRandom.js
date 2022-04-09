@@ -21,7 +21,7 @@
 */
 
 export default function CPRandom() {
-    var 
+    let 
         nextNextGaussian, 
         haveNextNextGaussian = false;
 
@@ -33,17 +33,16 @@ export default function CPRandom() {
             haveNextNextGaussian = false;
             return nextNextGaussian;
         } else {
-            
-            var
+            let
                 v1, v2, s;
             
             do {
                 v1 = 2 * Math.random() - 1; // between -1.0 and 1.0
                 v2 = 2 * Math.random() - 1; // between -1.0 and 1.0
                 s = v1 * v1 + v2 * v2;
-            } while (s >= 1 || s == 0);
+            } while (s >= 1 || s === 0);
             
-            var
+            let
                 multiplier = Math.sqrt(-2 * Math.log(s) / s);
             
             nextNextGaussian = v2 * multiplier;

@@ -20,122 +20,124 @@
 	along with ChickenPaint. If not, see <http://www.gnu.org/licenses/>.
 */
 
-/**
- *
- * @param x
- * @param y
- *
- * @constructor
- */
-export default function CPVector(x, y) {
-	this.x = x;
-	this.y = y;
+export default class CPVector {
+	/**
+	 *
+	 * @param x
+	 * @param y
+	 *
+	 * @constructor
+	 */
+	constructor(x, y) {
+		this.x = x;
+		this.y = y;
+	}
+
+	getLength() {
+		return Math.sqrt(this.x * this.x + this.y * this.y);
+	}
+
+	/**
+	 *
+	 * @returns {CPVector} This vector for chaining
+	 */
+	normalize() {
+		let
+			length = this.getLength();
+
+		this.x /= length;
+		this.y /= length;
+
+		return this;
+	}
+
+	/**
+	 *
+	 * @param {CPVector} that
+	 */
+	getDotProduct(that) {
+		return this.x * that.x + this.y * that.y;
+	}
+
+	/**
+	 *
+	 * @param {numeric} scaleFactor
+	 * @returns {CPVector} This vector for chaining
+	 */
+	scale(scaleFactor) {
+		this.x *= scaleFactor;
+		this.y *= scaleFactor;
+
+		return this;
+	}
+
+	getScaled(scaleFactor) {
+		let
+			result = new CPVector(this.x, this.y);
+
+		result.scale(scaleFactor);
+
+		return result;
+	}
+
+	getRounded() {
+		return new CPVector(Math.round(this.x), Math.round(this.y));
+	}
+
+	getTruncated() {
+		return new CPVector(~~this.x, ~~this.y);
+	}
+
+	getPerpendicular() {
+		return new CPVector(-this.y, this.x);
+	}
+
+	/**
+	 * Add that vector to this one
+	 *
+	 * @param {CPVector} that
+	 * @returns {CPVector} This vector for chaining
+	 */
+	add(that) {
+		this.x += that.x;
+		this.y += that.y;
+
+		return this;
+	}
+
+	/**
+	 * Subtract that vector from this one
+	 *
+	 * @param {CPVector} that
+	 * @returns {CPVector} This vector for chaining
+	 */
+	subtract(that) {
+		this.x -= that.x;
+		this.y -= that.y;
+
+		return this;
+	}
+
+	/**
+	 * Get the sum of this vector and that one.
+	 *
+	 * @param {CPVector} that
+	 * @returns {CPVector}
+	 */
+	getSum(that) {
+		return new CPVector(this.x + that.x, this.y + that.y);
+	}
+
+	/**
+	 * Create a new vector by p1 - p2
+	 *
+	 * @param p1
+	 * @param p2
+	 *
+	 * @returns {CPVector}
+	 */
+	static subtractPoints(p1, p2) {
+		return new CPVector(p1.x - p2.x, p1.y - p2.y);
+	}
 }
 
-CPVector.prototype.getLength = function() {
-	return Math.sqrt(this.x * this.x + this.y * this.y);
-};
-
-/**
- *
- * @returns {CPVector} This vector for chaining
- */
-CPVector.prototype.normalize = function() {
-	var
-		length = this.getLength();
-
-	this.x /= length;
-	this.y /= length;
-
-	return this;
-};
-
-/**
- *
- * @param {CPVector} that
- */
-CPVector.prototype.getDotProduct = function(that) {
-	return this.x * that.x + this.y * that.y;
-};
-
-/**
- *
- * @param {numeric} scaleFactor
- * @returns {CPVector} This vector for chaining
- */
-CPVector.prototype.scale = function(scaleFactor) {
-	this.x *= scaleFactor;
-	this.y *= scaleFactor;
-
-	return this;
-};
-
-CPVector.prototype.getScaled = function(scaleFactor) {
-	var
-		result = new CPVector(this.x, this.y);
-
-	result.scale(scaleFactor);
-
-	return result;
-};
-
-CPVector.prototype.getRounded = function() {
-	return new CPVector(Math.round(this.x), Math.round(this.y));
-};
-
-CPVector.prototype.getTruncated = function() {
-	return new CPVector(~~this.x, ~~this.y);
-};
-
-CPVector.prototype.getPerpendicular = function() {
-	return new CPVector(-this.y, this.x);
-};
-
-/**
- * Add that vector to this one
- *
- * @param {CPVector} that
- * @returns {CPVector} This vector for chaining
- */
-CPVector.prototype.add = function(that) {
-	this.x += that.x;
-	this.y += that.y;
-
-	return this;
-};
-
-/**
- * Subtract that vector from this one
- *
- * @param {CPVector} that
- * @returns {CPVector} This vector for chaining
- */
-CPVector.prototype.subtract = function(that) {
-	this.x -= that.x;
-	this.y -= that.y;
-
-	return this;
-};
-
-
-/**
- * Get the sum of this vector and that one.
- *
- * @param {CPVector} that
- * @returns {CPVector}
- */
-CPVector.prototype.getSum = function(that) {
-	return new CPVector(this.x + that.x, this.y + that.y);
-};
-
-/**
- * Create a new vector by p1 - p2
- *
- * @param p1
- * @param p2
- *
- * @returns {CPVector}
- */
-CPVector.subtractPoints = function(p1, p2) {
-	return new CPVector(p1.x - p2.x, p1.y - p2.y);
-};
