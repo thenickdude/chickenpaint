@@ -278,15 +278,59 @@ export class CPBrushTool {
 	}
 
 	/**
-	 * Allows setup to be performed when a stroke begins
+	 * Allows setup to be performed when a stroke begins.
+	 *
+	 * Brushes which merge their strokeBuffer onto the image don't need to worry about the selection, since the
+	 * artwork clips the merged result to the selection for them. Brushes that paint directly onto the image
+	 * (noMergePhase) must clip themselves to the selection using the provided context.
+	 *
+	 * @param {Object} [context]
+	 * @param {CPSelection} context.selection - The selection that painting should be clipped to
+	 * @param {(CPColorBmp|CPGreyBmp)} context.undoImage - The pixels of the image being painted on, from before the
+	 * stroke began.
 	 */
-	beginStroke() {
+	beginStroke(context) {
 	}
 
 	/**
 	 * Allows teardown to be performed when a stroke ends
 	 */
 	endStroke() {
+	}
+}
+
+/**
+ * Blend an RGBA pixel from the original image towards the given paint color by the selection amount, taking pixel
+ * alpha into account (the same calculation as CPColorBmp.restoreUnmasked).
+ *
+ * @param {Uint8Array|Uint8ClampedArray} destData
+ * @param {int} destIndex
+ * @param {Uint8Array|Uint8ClampedArray} origData - Original image data (same layout as destData)
+ * @param {int} paintColor - ARGB
+ * @param {int} sel - Selection amount (1-254)
+ */
+function blendPaintIntoSelection(destData, destIndex, origData, paintColor, sel) {
+	const
+		origAlpha = origData[destIndex + CPColorBmp.ALPHA_BYTE_OFFSET],
+		paintAlpha = paintColor >>> 24,
+
+		origWeight = origAlpha * (255 - sel),
+		paintWeight = paintAlpha * sel,
+		totalWeight = origWeight + paintWeight;
+
+	if (totalWeight === 0) {
+		destData[destIndex + CPColorBmp.RED_BYTE_OFFSET] = origData[destIndex + CPColorBmp.RED_BYTE_OFFSET];
+		destData[destIndex + CPColorBmp.GREEN_BYTE_OFFSET] = origData[destIndex + CPColorBmp.GREEN_BYTE_OFFSET];
+		destData[destIndex + CPColorBmp.BLUE_BYTE_OFFSET] = origData[destIndex + CPColorBmp.BLUE_BYTE_OFFSET];
+		destData[destIndex + CPColorBmp.ALPHA_BYTE_OFFSET] = origAlpha;
+	} else {
+		destData[destIndex + CPColorBmp.RED_BYTE_OFFSET] =
+			((origData[destIndex + CPColorBmp.RED_BYTE_OFFSET] * origWeight + ((paintColor >> 16) & 0xff) * paintWeight) / totalWeight + 0.5) | 0;
+		destData[destIndex + CPColorBmp.GREEN_BYTE_OFFSET] =
+			((origData[destIndex + CPColorBmp.GREEN_BYTE_OFFSET] * origWeight + ((paintColor >> 8) & 0xff) * paintWeight) / totalWeight + 0.5) | 0;
+		destData[destIndex + CPColorBmp.BLUE_BYTE_OFFSET] =
+			((origData[destIndex + CPColorBmp.BLUE_BYTE_OFFSET] * origWeight + (paintColor & 0xff) * paintWeight) / totalWeight + 0.5) | 0;
+		destData[destIndex + CPColorBmp.ALPHA_BYTE_OFFSET] = (totalWeight / 255 + 0.5) | 0;
 	}
 }
 
@@ -1350,6 +1394,16 @@ export class CPBrushToolSmudge extends CPBrushToolDirectBrush {
 		this._brushBuffer = null;
 		this.wantsOutputAsInput = true;
 		this.noMergePhase = true;
+
+		/**
+		 * @type {?CPSelection}
+		 */
+		this._selection = null;
+
+		/**
+		 * @type {?(CPColorBmp|CPGreyBmp)}
+		 */
+		this._undoImage = null;
 	}
 
 	/**
@@ -1422,23 +1476,28 @@ export class CPBrushToolSmudge extends CPBrushToolDirectBrush {
 	 * @param {CPRect} brushRect
 	 * @param {CPRect} imageRect
 	 * @param {Uint8Array} brushShape - Of the same width as this._brushBuffer
+	 * @param {?CPGreyBmp} selectionMask - Selection mask for the imageRect (same dimensions), or null if everything is
+	 * selected.
 	 */
-	_paintToMask(destMask, brushRect, imageRect, brushShape) {
+	_paintToMask(destMask, brushRect, imageRect, brushShape, selectionMask) {
 		let
 			width = brushRect.getWidth(),
 			height = brushRect.getHeight(),
 
 			srcOffset = this._brushBuffer.offsetOfPixel(brushRect.left, brushRect.top),
 			dstOffset = destMask.offsetOfPixel(imageRect.left, imageRect.top),
+			selOffset = 0,
 
 			srcYSkip = this._brushBuffer.width - width,
 			dstYSkip = destMask.width - width,
 
 			destMaskData = destMask.data,
-			brushPaintData = this._brushBuffer.data;
+			brushPaintData = this._brushBuffer.data,
+			selData = selectionMask ? selectionMask.data : null,
+			undoData = this._undoImage ? this._undoImage.data : null;
 
 		for (let y = 0; y < height; y++, dstOffset += dstYSkip, srcOffset += srcYSkip) {
-			for (let x = 0; x < width; x++, srcOffset++, dstOffset++) {
+			for (let x = 0; x < width; x++, srcOffset++, dstOffset++, selOffset++) {
 				let
 					paintValue = brushPaintData[srcOffset],
 
@@ -1446,7 +1505,15 @@ export class CPBrushToolSmudge extends CPBrushToolDirectBrush {
 					strokeColor = paintValue & 0xff;
 
 				if (strokeAlpha > 0) {
-					destMaskData[dstOffset] = strokeColor;
+					let
+						sel = selData ? selData[selOffset] : 255;
+
+					if (sel === 255) {
+						destMaskData[dstOffset] = strokeColor;
+					} else if (sel > 0) {
+						// Blend from the pre-stroke mask so that repeated dabs don't compound
+						destMaskData[dstOffset] = ((undoData[dstOffset] * (255 - sel) + strokeColor * sel) / 255 + 0.5) | 0;
+					}
 				}
 			}
 		}
@@ -1543,32 +1610,45 @@ export class CPBrushToolSmudge extends CPBrushToolDirectBrush {
 	 * @param {CPRect} brushRect
 	 * @param {CPRect} imageRect
 	 * @param {Uint8Array} brushShape - Of the same width as this._brushBuffer
+	 * @param {?CPGreyBmp} selectionMask - Selection mask for the imageRect (same dimensions), or null if everything is
+	 * selected.
 	 */
-	 _paintToImage(destImage, brushRect, imageRect, brushShape) {
+	 _paintToImage(destImage, brushRect, imageRect, brushShape, selectionMask) {
 		let
 			width = brushRect.getWidth(),
 			height = brushRect.getHeight(),
 
 			srcOffset = this._brushBuffer.offsetOfPixel(brushRect.left, brushRect.top),
 			dstOffset = destImage.offsetOfPixel(imageRect.left, imageRect.top),
+			selOffset = 0,
 
 			srcYSkip = this._brushBuffer.width - width,
 			dstYSkip = (destImage.width - width) * CPColorBmp.BYTES_PER_PIXEL,
 
 			destImageData = destImage.data,
-			brushPaintData = this._brushBuffer.data;
+			brushPaintData = this._brushBuffer.data,
+			selData = selectionMask ? selectionMask.data : null,
+			undoData = this._undoImage ? this._undoImage.data : null;
 
 		for (let y = 0; y < height; y++, dstOffset += dstYSkip, srcOffset += srcYSkip) {
-			for (let x = 0; x < width; x++, srcOffset++, dstOffset += CPColorBmp.BYTES_PER_PIXEL) {
+			for (let x = 0; x < width; x++, srcOffset++, dstOffset += CPColorBmp.BYTES_PER_PIXEL, selOffset++) {
 				let
 					paintColor = brushPaintData[srcOffset],
 					strokeAlpha = ((paintColor >>> 24) * brushShape[srcOffset] / 255) | 0;
 
 				if (strokeAlpha > 0) {
-					destImageData[dstOffset + CPColorBmp.RED_BYTE_OFFSET] = (paintColor >> 16) & 0xff;
-					destImageData[dstOffset + CPColorBmp.GREEN_BYTE_OFFSET] = (paintColor >> 8) & 0xff;
-					destImageData[dstOffset + CPColorBmp.BLUE_BYTE_OFFSET] = paintColor & 0xff;
-					destImageData[dstOffset + CPColorBmp.ALPHA_BYTE_OFFSET] = (paintColor >> 24) & 0xff;
+					let
+						sel = selData ? selData[selOffset] : 255;
+
+					if (sel === 255) {
+						destImageData[dstOffset + CPColorBmp.RED_BYTE_OFFSET] = (paintColor >> 16) & 0xff;
+						destImageData[dstOffset + CPColorBmp.GREEN_BYTE_OFFSET] = (paintColor >> 8) & 0xff;
+						destImageData[dstOffset + CPColorBmp.BLUE_BYTE_OFFSET] = paintColor & 0xff;
+						destImageData[dstOffset + CPColorBmp.ALPHA_BYTE_OFFSET] = (paintColor >> 24) & 0xff;
+					} else if (sel > 0) {
+						// Blend from the pre-stroke image so that repeated dabs don't compound
+						blendPaintIntoSelection(destImageData, dstOffset, undoData, paintColor, sel);
+					}
 				}
 			}
 		}
@@ -1578,13 +1658,20 @@ export class CPBrushToolSmudge extends CPBrushToolDirectBrush {
 	 * @override
 	 */
 	paintDab(destImage, imageRect, sampleImage, brushConfig, brushRect, dab, color) {
+		/*
+		 * Since we paint directly onto the image, we're responsible for clipping to the selection ourselves. We still
+		 * sample from outside the selection, so paint can be smudged in from there.
+		 */
+		let
+			selectionMask = this._selection && this._selection.hasSelection() ? this._selection.getMaskCrop(imageRect) : null;
+
 		if (destImage instanceof CPColorBmp) {
 			if (this._brushBuffer == null) {
 				this._brushBuffer = new CPGreyBmp(dab.width, dab.height, 32);
 				this._sampleFromImage(sampleImage, brushRect, imageRect, 0);
 			} else {
 				this._sampleFromImage(sampleImage, brushRect, imageRect, dab.alpha);
-				this._paintToImage(destImage, brushRect, imageRect, dab.brush);
+				this._paintToImage(destImage, brushRect, imageRect, dab.brush, selectionMask);
 			}
 		} else {
 			if (this._brushBuffer == null) {
@@ -1592,7 +1679,7 @@ export class CPBrushToolSmudge extends CPBrushToolDirectBrush {
 				this._sampleFromMask(sampleImage, brushRect, imageRect, 0);
 			} else {
 				this._sampleFromMask(sampleImage, brushRect, imageRect, dab.alpha);
-				this._paintToMask(destImage, brushRect, imageRect, dab.brush);
+				this._paintToMask(destImage, brushRect, imageRect, dab.brush, selectionMask);
 			}
 		}
 	}
@@ -1611,8 +1698,10 @@ export class CPBrushToolSmudge extends CPBrushToolDirectBrush {
 	/**
 	 * @override
 	 */
-	beginStroke() {
+	beginStroke(context) {
 		this._brushBuffer = null;
+		this._selection = context ? context.selection : null;
+		this._undoImage = context ? context.undoImage : null;
 	}
 
 	/**
@@ -1620,5 +1709,7 @@ export class CPBrushToolSmudge extends CPBrushToolDirectBrush {
 	 */
 	endStroke() {
 		this._brushBuffer = null;
+		this._selection = null;
+		this._undoImage = null;
 	}
 }

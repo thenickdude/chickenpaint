@@ -428,6 +428,22 @@
 .chickenpaint-tool-rect-selection .chickenpaint-toolbar-button-icon {
     background-position: icon(26);
 }
+.chickenpaint-tool-lasso-selection .chickenpaint-toolbar-button-icon {
+    background-position: icon(15);
+}
+.chickenpaint-tool-magic-wand .chickenpaint-toolbar-button-icon {
+    background-position: icon(19);
+}
+
+/* The old toolbar style doesn't have lasso/magic wand icons, so use the modern ones there */
+.chickenpaint-toolbar-style-old {
+    .chickenpaint-toolbar-button.chickenpaint-tool-lasso-selection, .chickenpaint-toolbar-button.chickenpaint-tool-magic-wand {
+        .chickenpaint-toolbar-button-icon {
+            background-image: url(../gfx/icons-dark-32.png);
+            background-size: 256px 160px;
+        }
+    }
+}
 
 .chickenpaint-tool-zoom-in .chickenpaint-toolbar-button-icon {
     background-position: icon(38);
@@ -1220,6 +1236,12 @@ only screen and (min-resolution: 120dpi) {
     .chickenpaint-toolbar-style-old {
         .chickenpaint-toolbar-button-icon {
             background-image: url(../gfx/icons-old-2x.png);
+        }
+
+        .chickenpaint-toolbar-button.chickenpaint-tool-lasso-selection, .chickenpaint-toolbar-button.chickenpaint-tool-magic-wand {
+            .chickenpaint-toolbar-button-icon {
+                background-image: url(../gfx/icons-dark-64.png);
+            }
         }
 
         &.chickenpaint-lang-ja .chickenpaint-toolbar-button-icon {

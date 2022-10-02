@@ -60,7 +60,6 @@ import {
 } from "./util/CPPolyfill.js";
 import CPColor from "./util/CPColor.js";
 import CPWacomTablet from "./util/CPWacomTablet.js";
-import CPRect from "./util/CPRect.js";
 
 import EventEmitter from "wolfy87-eventemitter";
 import {currentLanguage, guessLanguage, setLanguage, _} from "./languages/lang.js";
@@ -363,6 +362,18 @@ export default function ChickenPaint(options) {
         preTransformMode = curMode,
         curGradient = [0xFF000000, 0xFFFFFFFF],
 
+        /**
+         * Options for the selection tools (rectangle, lasso, magic wand).
+         *
+         * @type {{feather: number, tolerance: int, contiguous: boolean, sampleAllLayers: boolean}}
+         */
+        selectionOptions = {
+            feather: 0,
+            tolerance: 32,
+            contiguous: true,
+            sampleAllLayers: false
+        },
+
         smallScreenMode = false,
         isFullScreen = false,
 
@@ -456,6 +467,8 @@ export default function ChickenPaint(options) {
             CPFloodFill:     new ModeChangeAction(ChickenPaint.M_FLOODFILL),
             CPGradientFill:  new ModeChangeAction(ChickenPaint.M_GRADIENTFILL),
             CPRectSelection: new ModeChangeAction(ChickenPaint.M_RECT_SELECTION),
+            CPLassoSelection: new ModeChangeAction(ChickenPaint.M_LASSO_SELECTION),
+            CPMagicWand:     new ModeChangeAction(ChickenPaint.M_MAGIC_WAND),
             CPMoveTool:      new ModeChangeAction(ChickenPaint.M_MOVE_TOOL),
             CPRotateCanvas:  new ModeChangeAction(ChickenPaint.M_ROTATE_CANVAS),
             CPPanCanvas:     new ModeChangeAction(ChickenPaint.M_PAN_CANVAS),
@@ -598,14 +611,14 @@ export default function ChickenPaint(options) {
             },
             CPSelectAll: {
                 action: function () {
-                    that.artwork.rectangleSelection(that.artwork.getBounds());
+                    that.artwork.selectAll();
                     canvas.repaintAll();
                 },
                 modifies: {document: true}
             },
             CPDeselectAll: {
                 action: function () {
-                    that.artwork.rectangleSelection(new CPRect(0, 0, 0, 0));
+                    that.artwork.deselectAll();
                     canvas.repaintAll();
                 },
                 modifies: {document: true}
@@ -1066,6 +1079,28 @@ export default function ChickenPaint(options) {
         return curGradient.slice(0); // Clone
     };
 
+    /**
+     * Update some of the options used by the selection tools.
+     *
+     * @param {Object} options
+     * @param {number} [options.feather] - Feather radius in pixels
+     * @param {int} [options.tolerance] - Magic wand color tolerance (0-255)
+     * @param {boolean} [options.contiguous] - Magic wand only selects contiguous pixels
+     * @param {boolean} [options.sampleAllLayers] - Magic wand samples the merged image instead of the current layer
+     */
+    this.setSelectionOptions = function(options) {
+        Object.assign(selectionOptions, options);
+
+        this.emitEvent('selectionOptionsChange', [this.getSelectionOptions()]);
+    };
+
+    /**
+     * @returns {{feather: number, tolerance: int, contiguous: boolean, sampleAllLayers: boolean}}
+     */
+    this.getSelectionOptions = function() {
+        return Object.assign({}, selectionOptions);
+    };
+
     this.setBrushSize = function(size) {
         tools[curBrush].size = Math.max(1, Math.min(200, size));
         callToolListeners();
@@ -1483,6 +1518,8 @@ ChickenPaint.M_COLOR_PICKER = 5;
 ChickenPaint.M_GRADIENTFILL = 6;
 ChickenPaint.M_TRANSFORM = 7;
 ChickenPaint.M_PAN_CANVAS = 8;
+ChickenPaint.M_LASSO_SELECTION = 9;
+ChickenPaint.M_MAGIC_WAND = 10;
 
 //
 // Definition of all the standard tools available

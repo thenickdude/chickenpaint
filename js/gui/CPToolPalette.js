@@ -43,6 +43,20 @@ export default function CPToolPalette(cpController) {
                 mode: ChickenPaint.M_RECT_SELECTION
             },
             {
+                className: "chickenpaint-tool-lasso-selection",
+                command: "CPLassoSelection",
+                toolTip: "Lasso",
+                shortcut: "l",
+                mode: ChickenPaint.M_LASSO_SELECTION
+            },
+            {
+                className: "chickenpaint-tool-magic-wand",
+                command: "CPMagicWand",
+                toolTip: "Magic wand",
+                shortcut: "w",
+                mode: ChickenPaint.M_MAGIC_WAND
+            },
+            {
                 className: "chickenpaint-tool-move",
                 command: "CPMoveTool",
                 toolTip: "Move tool",

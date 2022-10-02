@@ -114,17 +114,20 @@ export default function CPBrushPalette(controller) {
         brushPanel = new CPBrushPanel(controller),
         gradientPanel = new CPGradientPanel(controller),
         transformPanel = new CPTransformPanel(controller),
+        selectionPanel = new CPSelectionPanel(controller),
 
         body = this.getBodyElement();
 
     body.appendChild(brushPanel.getElement());
     body.appendChild(gradientPanel.getElement());
     body.appendChild(transformPanel.getElement());
+    body.appendChild(selectionPanel.getElement());
 
     controller.on('modeChange', function(mode) {
         brushPanel.getElement().style.display = "none";
         gradientPanel.getElement().style.display = "none";
         transformPanel.getElement().style.display = "none";
+        selectionPanel.getElement().style.display = "none";
 
         switch (mode) {
             case ChickenPaint.M_GRADIENTFILL:
@@ -133,11 +136,152 @@ export default function CPBrushPalette(controller) {
             case ChickenPaint.M_TRANSFORM:
                 transformPanel.getElement().style.display = "block";
             break;
+            case ChickenPaint.M_RECT_SELECTION:
+            case ChickenPaint.M_LASSO_SELECTION:
+            case ChickenPaint.M_MAGIC_WAND:
+                selectionPanel.setMode(mode);
+                selectionPanel.getElement().style.display = "block";
+            break;
             default:
                 brushPanel.getElement().style.display = "block";
             break;
        }
     });
+}
+
+/**
+ * Options for the selection tools (marquee, lasso and magic wand).
+ *
+ * @param {ChickenPaint} controller
+ * @constructor
+ */
+function CPSelectionPanel(controller) {
+    const
+        MAX_FEATHER = 100,
+
+        panel = document.createElement("div"),
+        title = document.createElement("p"),
+
+        featherSlider = new CPSlider(0, MAX_FEATHER, false, true),
+
+        wandOptions = document.createElement("div"),
+        toleranceSlider = new CPSlider(0, 255),
+        contiguousCheckbox = document.createElement("input"),
+        sampleAllCheckbox = document.createElement("input"),
+
+        lassoHint = document.createElement("p"),
+        hint = document.createElement("p");
+
+    /**
+     * @param {HTMLInputElement} checkbox
+     * @param {string} id
+     * @param {string} label
+     * @returns {HTMLElement}
+     */
+    function labelledCheckbox(checkbox, id, label) {
+        let
+            group = document.createElement("div"),
+            labelElem = document.createElement("label");
+
+        checkbox.type = "checkbox";
+        checkbox.id = id;
+        checkbox.className = "form-check-input";
+
+        labelElem.className = "form-check-label";
+        labelElem.setAttribute("for", id);
+        labelElem.appendChild(document.createTextNode(label));
+
+        group.className = "form-check";
+        group.appendChild(checkbox);
+        group.appendChild(labelElem);
+
+        return group;
+    }
+
+    function updateFromController() {
+        let
+            options = controller.getSelectionOptions();
+
+        featherSlider.setValue(options.feather);
+        toleranceSlider.setValue(options.tolerance);
+        contiguousCheckbox.checked = options.contiguous;
+        sampleAllCheckbox.checked = options.sampleAllLayers;
+    }
+
+    this.getElement = function() {
+        return panel;
+    };
+
+    /**
+     * Update the panel to show the options appropriate for the given selection mode.
+     *
+     * @param {int} mode - ChickenPaint.M_* constant
+     */
+    this.setMode = function(mode) {
+        switch (mode) {
+            case ChickenPaint.M_RECT_SELECTION:
+                title.textContent = _("Marquee");
+            break;
+            case ChickenPaint.M_LASSO_SELECTION:
+                title.textContent = _("Lasso");
+            break;
+            case ChickenPaint.M_MAGIC_WAND:
+                title.textContent = _("Magic wand");
+            break;
+        }
+
+        wandOptions.style.display = mode === ChickenPaint.M_MAGIC_WAND ? "block" : "none";
+        lassoHint.style.display = mode === ChickenPaint.M_LASSO_SELECTION ? "block" : "none";
+
+        // The sliders can't size themselves while they're hidden, so they need resizing once they become visible
+        setTimeout(() => {
+            featherSlider.resize();
+            toleranceSlider.resize();
+        }, 0);
+    };
+
+    panel.className = "chickenpaint-selection-panel";
+    panel.style.display = "none";
+
+    title.className = "chickenpaint-selection-panel-title";
+
+    featherSlider.title = value => _("Feather") + ": " + value + "px";
+    featherSlider.on("valueChange", value => {
+        if (controller.getSelectionOptions().feather !== value) {
+            controller.setSelectionOptions({feather: value});
+        }
+    });
+
+    toleranceSlider.title = value => _("Tolerance") + ": " + value;
+    toleranceSlider.on("valueChange", value => {
+        if (controller.getSelectionOptions().tolerance !== value) {
+            controller.setSelectionOptions({tolerance: value});
+        }
+    });
+
+    contiguousCheckbox.addEventListener("change", () => controller.setSelectionOptions({contiguous: contiguousCheckbox.checked}));
+    sampleAllCheckbox.addEventListener("change", () => controller.setSelectionOptions({sampleAllLayers: sampleAllCheckbox.checked}));
+
+    lassoHint.className = "chickenpaint-selection-panel-hint small text-muted";
+    lassoHint.textContent = _("Drag to draw freehand, or click to place corners for straight edges. Click the starting point, double-click or press Enter to finish. Backspace removes the last point, Esc cancels.");
+
+    hint.className = "chickenpaint-selection-panel-hint small text-muted";
+    hint.textContent = _("Hold Shift to add to the selection, Alt (Option) to subtract from it, or both to intersect.");
+
+    wandOptions.className = "chickenpaint-selection-panel-wand";
+    wandOptions.appendChild(toleranceSlider.getElement());
+    wandOptions.appendChild(labelledCheckbox(contiguousCheckbox, "chickenpaint-chk-wand-contiguous", _("Contiguous")));
+    wandOptions.appendChild(labelledCheckbox(sampleAllCheckbox, "chickenpaint-chk-wand-sample-all", _("Sample all layers")));
+
+    panel.appendChild(title);
+    panel.appendChild(featherSlider.getElement());
+    panel.appendChild(wandOptions);
+    panel.appendChild(lassoHint);
+    panel.appendChild(hint);
+
+    updateFromController();
+
+    controller.on("selectionOptionsChange", updateFromController);
 }
 
 CPBrushPalette.prototype = Object.create(CPPalette.prototype);

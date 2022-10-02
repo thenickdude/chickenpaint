@@ -161,7 +161,7 @@ class Step {
 					return true;
 				
 				case "setSelection":
-					artwork.setSelection(new CPRect(this.parameters.left, this.parameters.top, this.parameters.right, this.parameters.bottom));
+					artwork._setSelectionRect(new CPRect(this.parameters.left, this.parameters.top, this.parameters.right, this.parameters.bottom));
 					
 					return true;
 				
@@ -366,7 +366,7 @@ class RandomTest extends Test {
 				},
 				function () {
 					const
-						selectionCenter = new CPPolygon(artwork.getSelectionAutoSelect().toPoints()).getCenter(),
+						selectionCenter = new CPPolygon(artwork.getPaintBounds().toPoints()).getCenter(),
 						transform = new CPTransform(),
 						hScale = Random.real(0.05, 3)(randomEngine),
 						vScale = Random.real(0.05, 3)(randomEngine);

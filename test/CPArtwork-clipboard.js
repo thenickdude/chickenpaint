@@ -55,18 +55,18 @@ describe("CPArtwork", function() {
 			
 			artwork.addLayer("layer");
 			
-			artwork.setSelection(testSelection);
+			artwork._setSelectionRect(testSelection);
 			
 			TestUtil.artworkUndoRedo({
 				artwork: artwork,
 				pre: function () {
-					assert(artwork.getSelection().equals(testSelection));
+					assert(artwork.getSelectionRect().equals(testSelection));
 				},
 				action: function () {
 					artwork.cutSelection();
 				},
 				post: function () {
-					assert(artwork.getSelection().isEmpty());
+					assert(artwork.getSelectionRect().isEmpty());
 				}
 			});
 		});
@@ -87,7 +87,7 @@ describe("CPArtwork", function() {
 				     ....
 				`,
 				pre = function() {
-					this.setSelection(testSelection);
+					this._setSelectionRect(testSelection);
 				},
 				operation = function() {
 					this.cutSelection();
@@ -184,11 +184,11 @@ describe("CPArtwork", function() {
 			
 			artwork.addLayer("layer");
 			
-			artwork.setSelection(testSelection);
+			artwork._setSelectionRect(testSelection);
 			
 			artwork.copySelection();
 			
-			assert(artwork.getSelection().equals(testSelection));
+			assert(artwork.getSelectionRect().equals(testSelection));
 		});
 		
 		{
@@ -230,7 +230,7 @@ describe("CPArtwork", function() {
 				layer.image.copyPixelsFrom(beforeImage);
 				layer.mask.copyPixelsFrom(beforeMask);
 				
-				artwork.setSelection(testSelection);
+				artwork._setSelectionRect(testSelection);
 				
 				artwork.copySelection();
 
@@ -257,7 +257,7 @@ describe("CPArtwork", function() {
 				layer.image.copyPixelsFrom(beforeImage);
 				layer.mask.copyPixelsFrom(beforeMask);
 				
-				artwork.setSelection(testSelection);
+				artwork._setSelectionRect(testSelection);
 				
 				artwork.copySelection();
 				
@@ -292,20 +292,20 @@ describe("CPArtwork", function() {
 			
 			artwork.addLayer("layer");
 			
-			artwork.setSelection(testSelection);
+			artwork._setSelectionRect(testSelection);
 			
 			artwork.copySelection();
 			
 			TestUtil.artworkUndoRedo({
 				artwork: artwork,
 				pre: function () {
-					assert(artwork.getSelection().equals(testSelection));
+					assert(artwork.getSelectionRect().equals(testSelection));
 				},
 				action: function () {
 					artwork.pasteClipboard();
 				},
 				post: function () {
-					assert(artwork.getSelection().isEmpty());
+					assert(artwork.getSelectionRect().isEmpty());
 				}
 			});
 		});

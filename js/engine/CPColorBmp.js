@@ -699,6 +699,122 @@ export default class CPColorBmp extends CPBitmap {
         }
     }
 
+    /**
+     * Use the given selection mask to blend between the pixels of this image and the given original image, i.e.
+     *
+     * this = lerp(original, this, mask)
+     *
+     * Where the mask is 0 the original pixel is restored, where it is 255 our pixel is kept, and in between the two are
+     * blended (taking pixel alpha into account, so blending onto a transparent pixel doesn't pick up its color).
+     *
+     * This bitmap, the original, and the mask must all be the same size (share the same coordinate system).
+     *
+     * @param {CPColorBmp} original
+     * @param {CPGreyBmp} mask - 8-bit mask
+     * @param {CPRect} rect - Area to apply to
+     */
+    restoreUnmasked(original, mask, rect) {
+        rect = this.getBounds().clipTo(rect);
+
+        const
+            w = rect.getWidth() | 0,
+            h = rect.getHeight() | 0,
+            ySkip = ((this.width - w) * CPColorBmp.BYTES_PER_PIXEL) | 0,
+            maskYSkip = (mask.width - w) | 0,
+
+            dstData = this.data,
+            origData = original.data,
+            maskData = mask.data;
+
+        let
+            pixIndex = this.offsetOfPixel(rect.left, rect.top),
+            maskIndex = mask.offsetOfPixel(rect.left, rect.top);
+
+        for (let y = 0; y < h; y++, pixIndex += ySkip, maskIndex += maskYSkip) {
+            for (let x = 0; x < w; x++, pixIndex += CPColorBmp.BYTES_PER_PIXEL, maskIndex++) {
+                const
+                    sel = maskData[maskIndex];
+
+                if (sel === 255) {
+                    continue;
+                }
+
+                const
+                    origAlpha = origData[pixIndex + CPColorBmp.ALPHA_BYTE_OFFSET],
+                    newAlpha = dstData[pixIndex + CPColorBmp.ALPHA_BYTE_OFFSET],
+
+                    // Color contribution weights (scaled by 255)
+                    origWeight = origAlpha * (255 - sel),
+                    newWeight = newAlpha * sel,
+                    totalWeight = origWeight + newWeight;
+
+                if (sel === 0 || totalWeight === 0) {
+                    dstData[pixIndex] = origData[pixIndex];
+                    dstData[pixIndex + 1] = origData[pixIndex + 1];
+                    dstData[pixIndex + 2] = origData[pixIndex + 2];
+                    dstData[pixIndex + 3] = origData[pixIndex + 3];
+                } else {
+                    for (let i = 0; i < 3; i++) {
+                        dstData[pixIndex + i] = ((origData[pixIndex + i] * origWeight + dstData[pixIndex + i] * newWeight) / totalWeight + 0.5) | 0;
+                    }
+                    dstData[pixIndex + CPColorBmp.ALPHA_BYTE_OFFSET] = (totalWeight / 255 + 0.5) | 0;
+                }
+            }
+        }
+    }
+
+    /**
+     * Scale the alpha of the pixels in the given rectangle by the given mask (alpha *= mask / 255).
+     *
+     * Used to extract the selected portion of an image.
+     *
+     * @param {CPGreyBmp} mask - 8-bit mask, same size as this image
+     * @param {CPRect} rect
+     */
+    multiplyAlphaByMask(mask, rect) {
+        this._scaleAlphaByMask(mask, rect, false);
+    }
+
+    /**
+     * Scale the alpha of the pixels in the given rectangle by the inverse of the mask (alpha *= (255 - mask) / 255).
+     *
+     * Used to erase the selected portion of an image.
+     *
+     * @param {CPGreyBmp} mask - 8-bit mask, same size as this image
+     * @param {CPRect} rect
+     */
+    eraseByMask(mask, rect) {
+        this._scaleAlphaByMask(mask, rect, true);
+    }
+
+    _scaleAlphaByMask(mask, rect, invert) {
+        rect = this.getBounds().clipTo(rect);
+
+        const
+            w = rect.getWidth() | 0,
+            h = rect.getHeight() | 0,
+            ySkip = ((this.width - w) * CPColorBmp.BYTES_PER_PIXEL) | 0,
+            maskYSkip = (mask.width - w) | 0,
+
+            data = this.data,
+            maskData = mask.data;
+
+        let
+            pixIndex = this.offsetOfPixel(rect.left, rect.top) + CPColorBmp.ALPHA_BYTE_OFFSET,
+            maskIndex = mask.offsetOfPixel(rect.left, rect.top);
+
+        for (let y = 0; y < h; y++, pixIndex += ySkip, maskIndex += maskYSkip) {
+            for (let x = 0; x < w; x++, pixIndex += CPColorBmp.BYTES_PER_PIXEL, maskIndex++) {
+                const
+                    factor = invert ? 255 - maskData[maskIndex] : maskData[maskIndex];
+
+                if (factor !== 255) {
+                    data[pixIndex] = ((data[pixIndex] * factor + 127) / 255) | 0;
+                }
+            }
+        }
+    }
+
     offsetOfPixel(x, y) {
         return ((y * this.width + x) * 4) | 0;
     }

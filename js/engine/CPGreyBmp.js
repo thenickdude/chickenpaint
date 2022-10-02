@@ -622,8 +622,134 @@ export default class CPGreyBmp extends CPBitmap {
         }
     }
 
+    /**
+     * Use the given selection mask to blend between the pixels of this bitmap and the given original bitmap, i.e.
+     *
+     * this = lerp(original, this, mask)
+     *
+     * All three bitmaps must be the same size.
+     *
+     * @param {CPGreyBmp} original
+     * @param {CPGreyBmp} mask - 8-bit mask
+     * @param {CPRect} rect
+     */
+    restoreUnmasked(original, mask, rect) {
+        rect = this.getBounds().clipTo(rect);
+
+        const
+            w = rect.getWidth() | 0,
+            h = rect.getHeight() | 0,
+            ySkip = (this.width - w) | 0,
+
+            dstData = this.data,
+            origData = original.data,
+            maskData = mask.data;
+
+        let
+            pixIndex = this.offsetOfPixel(rect.left, rect.top);
+
+        for (let y = 0; y < h; y++, pixIndex += ySkip) {
+            for (let x = 0; x < w; x++, pixIndex++) {
+                const
+                    sel = maskData[pixIndex];
+
+                if (sel === 0) {
+                    dstData[pixIndex] = origData[pixIndex];
+                } else if (sel !== 255) {
+                    dstData[pixIndex] = ((origData[pixIndex] * (255 - sel) + dstData[pixIndex] * sel) / 255 + 0.5) | 0;
+                }
+            }
+        }
+    }
+
+    /**
+     * Blend the pixels in the given rect towards the given value by the amount specified by the mask
+     * (this = lerp(this, value, mask)).
+     *
+     * Used to erase the selected portion of a layer mask.
+     *
+     * @param {CPGreyBmp} mask - Same size as this bitmap
+     * @param {CPRect} rect
+     * @param {int} value
+     */
+    eraseByMask(mask, rect, value) {
+        rect = this.getBounds().clipTo(rect);
+
+        const
+            w = rect.getWidth() | 0,
+            h = rect.getHeight() | 0,
+            ySkip = (this.width - w) | 0,
+
+            data = this.data,
+            maskData = mask.data;
+
+        let
+            pixIndex = this.offsetOfPixel(rect.left, rect.top);
+
+        for (let y = 0; y < h; y++, pixIndex += ySkip) {
+            for (let x = 0; x < w; x++, pixIndex++) {
+                const
+                    sel = maskData[pixIndex];
+
+                if (sel !== 0) {
+                    data[pixIndex] = ((data[pixIndex] * (255 - sel) + value * sel) / 255 + 0.5) | 0;
+                }
+            }
+        }
+    }
+
+    /**
+     * Blend the given rectangle of the source bitmap onto this one at the given position, using the coverage map
+     * (which has the same dimensions as the source) to set the opacity of each source pixel.
+     *
+     * this = lerp(this, source, coverage)
+     *
+     * @param {CPGreyBmp} source
+     * @param {CPGreyBmp} coverage - 8-bit, same size as source
+     * @param {int} dstX
+     * @param {int} dstY
+     * @param {CPRect} srcRect
+     */
+    blendBitmapRectWithCoverage(source, coverage, dstX, dstY, srcRect) {
+        let
+            dstRect = new CPRect(dstX, dstY, 0, 0);
+
+        srcRect = srcRect.clone();
+
+        this.getBounds().clipSourceDest(srcRect, dstRect);
+
+        const
+            w = dstRect.getWidth() | 0,
+            h = dstRect.getHeight() | 0,
+
+            dstData = this.data,
+            srcData = source.data,
+            covData = coverage.data;
+
+        for (let y = 0; y < h; y++) {
+            let
+                dstIndex = this.offsetOfPixel(dstRect.left, dstRect.top + y),
+                srcIndex = source.offsetOfPixel(srcRect.left, srcRect.top + y);
+
+            for (let x = 0; x < w; x++, dstIndex++, srcIndex++) {
+                const
+                    cov = covData[srcIndex];
+
+                if (cov === 255) {
+                    dstData[dstIndex] = srcData[srcIndex];
+                } else if (cov !== 0) {
+                    dstData[dstIndex] = ((dstData[dstIndex] * (255 - cov) + srcData[srcIndex] * cov) / 255 + 0.5) | 0;
+                }
+            }
+        }
+    }
+
     offsetOfPixel(x, y) {
         return y * this.width + x;
+    }
+
+    getMemorySize() {
+        return this.data.byteLength;
     }
 
     /**

@@ -240,7 +240,7 @@ describe("CPArtwork", function() {
 			
 			layer.image.copyPixelsFrom(boxImage);
 			
-			artwork.setSelection(new CPRect(0, 0, 2, 2));
+			artwork._setSelectionRect(new CPRect(0, 0, 2, 2));
 			
 			artwork.on("updateRegion", function(rect) {
 				updatedRegion.union(rect);
@@ -276,7 +276,7 @@ describe("CPArtwork", function() {
 			
 			layer.image.copyPixelsFrom(boxImage);
 			
-			artwork.setSelection(new CPRect(0, 0, 2, 2));
+			artwork._setSelectionRect(new CPRect(0, 0, 2, 2));
 			
 			assert(artwork.transformAffineBegin());
 			
@@ -373,7 +373,7 @@ describe("CPArtwork", function() {
 		{
 			let
 				pre = function() {
-					this.setSelection(new CPRect(1, 1, 2, 2));
+					this._setSelectionRect(new CPRect(1, 1, 2, 2));
 				},
 				beforeImage = `
 					....

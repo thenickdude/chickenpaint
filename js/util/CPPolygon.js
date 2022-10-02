@@ -23,6 +23,7 @@
 import CPTransform from './CPTransform.js';
 
 export default class CPPolygon {
+
 	constructor(points) {
 		this.points = points || [];
 	}

@@ -38,6 +38,7 @@ import ChickenPaint from "../ChickenPaint.js";
 import CPBrushInfo from "../engine/CPBrushInfo.js";
 import CPLayerGroup from "../engine/CPLayerGroup.js";
 import CPMaskView from "../engine/CPMaskView.js";
+import CPArtwork from "../engine/CPArtwork.js";
 
 import {createCheckerboardPattern} from "./CPGUIUtils.js";
 import CPScrollbar from "./CPScrollbar.js";
@@ -55,7 +56,7 @@ CPModeStack.MODE_INDEX_DEFAULT = 0;
 CPModeStack.MODE_INDEX_USER = 1;
 
 CPModeStack.prototype.setMode = function(index, newMode) {
-    var
+    let
         oldMode = this.modes[index];
 
     if (oldMode == newMode) {
@@ -79,7 +80,7 @@ CPModeStack.prototype.setDefaultMode = function(newMode) {
 
 CPModeStack.prototype.setUserMode = function(newMode) {
     // Leave any transient modes that were on top of the user mode
-    for (var i = this.modes.length - 1; i > CPModeStack.MODE_INDEX_USER; i--) {
+    for (let i = this.modes.length - 1; i > CPModeStack.MODE_INDEX_USER; i--) {
         this.modes[i].leave();
         this.modes.splice(i, 1);
     }
@@ -98,8 +99,8 @@ CPModeStack.prototype.setUserMode = function(newMode) {
  * @returns {boolean} True if any mode captured the event
  */
 CPModeStack.prototype.deliverEvent = function(event, params) {
-    for (var i = this.modes.length - 1; i >= 0; i--) {
-        var
+    for (let i = this.modes.length - 1; i >= 0; i--) {
+        let
             mode = this.modes[i];
 
         if (mode[event].apply(mode, params) || mode.capture && event != "paint") {
@@ -144,7 +145,7 @@ CPModeStack.prototype.paint = function(context) {
  * @param transient {boolean} Set to true if the mode is expected to remove itself from stack upon completion.
  */
 CPModeStack.prototype.push = function(mode, transient) {
-    var
+    let
         previousTop = this.peek();
 
     if (previousTop) {
@@ -173,7 +174,7 @@ CPModeStack.prototype.peek = function() {
  * @returns {*}
  */
 CPModeStack.prototype.pop = function() {
-    var
+    let
         outgoingMode = this.modes.pop(),
         newTop = this.peek();
 
@@ -270,6 +271,8 @@ export default function CPCanvas(controller) {
         floodFillMode,
         gradientFillMode,
         rectSelectionMode,
+        lassoSelectionMode,
+        magicWandMode,
         moveToolMode,
         transformMode,
 
@@ -336,7 +339,7 @@ export default function CPCanvas(controller) {
     CPDefaultMode.prototype.constructor = CPDefaultMode;
     
     CPDefaultMode.prototype.mouseDown = function(e, button, pressure) {
-        var
+        let
             spacePressed = key.isPressed("space");
         
         if (!spacePressed
@@ -388,7 +391,7 @@ export default function CPCanvas(controller) {
      * Get a rectangle that encloses the preview brush, in screen coordinates.
      */
     CPDrawingMode.prototype.getBrushPreviewOval = function() {
-        var
+        let
             brushSize = controller.getBrushSize() * zoom;
 
         return new CPRect(
@@ -412,7 +415,7 @@ export default function CPCanvas(controller) {
 
         this.shouldPaintBrushPreview = true;
 
-        var
+        let
             rect = this.getBrushPreviewOval();
 
         rect.grow(2, 2);
@@ -462,7 +465,7 @@ export default function CPCanvas(controller) {
         if (this.shouldPaintBrushPreview) {
             this.shouldPaintBrushPreview = false;
 
-            var
+            let
                 r = this.getBrushPreviewOval();
 
             canvasContext.beginPath();
@@ -498,7 +501,7 @@ export default function CPCanvas(controller) {
     
     CPFreehandMode.prototype.mouseDown = function(e, button, pressure) {
         if (!this.capture && button == BUTTON_PRIMARY && !e.altKey && !key.isPressed("space") && shouldDrawToThisLayer()) {
-            var
+            let
                 pf = coordToDocument({x: mouseX, y:mouseY});
 
             this.eraseBrushPreview();
@@ -515,7 +518,7 @@ export default function CPCanvas(controller) {
 
     CPFreehandMode.prototype.mouseDrag = function(e, pressure) {
         if (this.capture) {
-            var
+            let
                 pf = coordToDocument({x: mouseX, y: mouseY}),
                 smoothing = Math.min(0.999, Math.pow(controller.getBrushInfo().smoothing, 0.3));
 
@@ -541,7 +544,7 @@ export default function CPCanvas(controller) {
     };
         
     function CPLineMode() {
-        var
+        let
             dragLineFrom, dragLineTo,
             LINE_PREVIEW_WIDTH = 1;
 
@@ -558,7 +561,7 @@ export default function CPCanvas(controller) {
 
         this.mouseDrag = function(e) {
             if (this.capture) {
-                var
+                let
                 // The old line position that we'll invalidate for redraw
                     invalidateRect = new CPRect(
                         Math.min(dragLineFrom.x, dragLineTo.x) - LINE_PREVIEW_WIDTH - 1,
@@ -571,7 +574,7 @@ export default function CPCanvas(controller) {
 
                 if (e.shiftKey) {
                     // Snap to nearest 45 degrees
-                    var
+                    let
                         snap = Math.PI / 4,
                         angle = Math.round(Math.atan2(dragLineTo.y - dragLineFrom.y, dragLineTo.x - dragLineFrom.x) / snap);
 
@@ -589,7 +592,7 @@ export default function CPCanvas(controller) {
                         default:
                             angle *= snap;
 
-                            var
+                            let
                                 length = Math.sqrt((dragLineTo.y - dragLineFrom.y) * (dragLineTo.y - dragLineFrom.y) + (dragLineTo.x - dragLineFrom.x) * (dragLineTo.x - dragLineFrom.x));
 
                             dragLineTo.x = dragLineFrom.x + length * Math.cos(angle);
@@ -615,7 +618,7 @@ export default function CPCanvas(controller) {
 
         this.mouseUp = function(e, button, pressure) {
             if (this.capture && button == BUTTON_PRIMARY) {
-                var
+                let
                     from = coordToDocument(dragLineFrom),
                     to = coordToDocument(dragLineTo);
 
@@ -623,7 +626,7 @@ export default function CPCanvas(controller) {
 
                 this.drawLine(from, to);
 
-                var
+                let
                     invalidateRect = new CPRect(
                         Math.min(dragLineFrom.x, dragLineTo.x) - LINE_PREVIEW_WIDTH - 1,
                         Math.min(dragLineFrom.y, dragLineTo.y) - LINE_PREVIEW_WIDTH - 1,
@@ -824,7 +827,7 @@ export default function CPCanvas(controller) {
     CPBezierMode.prototype.constructor = CPBezierMode;
 
     function CPColorPickerMode() {
-        var 
+        let 
             mouseButton;
 
         this.mouseDown = function(e, button, pressure) {
@@ -847,7 +850,7 @@ export default function CPCanvas(controller) {
 
         this.mouseDrag = function(e) {
             if (this.capture) {
-                var
+                let
                     pf = coordToDocument({x: mouseX, y: mouseY});
 
                 if (artwork.isPointWithin(pf.x, pf.y)) {
@@ -882,7 +885,7 @@ export default function CPCanvas(controller) {
     CPColorPickerMode.prototype.constructor = CPColorPickerMode;
 
     function CPPanCanvasMode() {
-        var
+        let
             panningX, panningY,
             panningOffset,
             panningButton;
@@ -960,13 +963,13 @@ export default function CPCanvas(controller) {
 
     function CPFloodFillMode() {
     }
-    
+
     CPFloodFillMode.prototype = Object.create(CPMode.prototype);
     CPFloodFillMode.prototype.constructor = CPFloodFillMode;
 
     CPFloodFillMode.prototype.mouseDown = function(e, button, pressure) {
         if (button == BUTTON_PRIMARY && !e.altKey && !key.isPressed("space") && shouldDrawToThisLayer()) {
-            var
+            let
                 pf = coordToDocument({x: mouseX, y: mouseY});
 
             if (artwork.isPointWithin(pf.x, pf.y)) {
@@ -978,15 +981,42 @@ export default function CPCanvas(controller) {
         }
     };
 
+    /**
+     * Decide how a new selection should be combined with the existing one, based on the modifier keys held when the
+     * selection began (Shift adds, Alt/Option subtracts, both intersect).
+     *
+     * @param {MouseEvent} e
+     * @returns {int} A CPArtwork.SELECTION_MODE_* constant
+     */
+    function getSelectionModeForEvent(e) {
+        if (e.altKey && e.shiftKey) {
+            return CPArtwork.SELECTION_MODE_INTERSECT;
+        } else if (e.altKey) {
+            return CPArtwork.SELECTION_MODE_SUBTRACT;
+        } else if (e.shiftKey) {
+            return CPArtwork.SELECTION_MODE_ADD;
+        }
+        return CPArtwork.SELECTION_MODE_REPLACE;
+    }
+
     function CPRectSelectionMode() {
-        var
+        let
             firstClick,
             curRect = new CPRect(0, 0, 0, 0),
-            selectingButton = -1;
+            selectingButton = -1,
+            selectMode,
+
+            /*
+             * True if Shift was held down when the selection began, so has been used to pick "add" mode. Shift only
+             * starts constraining the selection to a square once it has been released and pressed again.
+             */
+            shiftChoseMode = false;
+
+        this.isReplacingSelection = () => this.capture && selectMode === CPArtwork.SELECTION_MODE_REPLACE;
 
         this.mouseDown = function (e, button, pressure) {
-            if (!this.capture && button == BUTTON_PRIMARY && !e.altKey && !key.isPressed("space")) {
-                var
+            if (!this.capture && button == BUTTON_PRIMARY && !key.isPressed("space")) {
+                let
                     p = coordToDocumentInt({x: mouseX, y: mouseY});
 
                 selectingButton = button;
@@ -994,9 +1024,12 @@ export default function CPCanvas(controller) {
                 curRect.makeEmpty();
                 firstClick = p;
 
-                that.repaintAll();
-
                 this.capture = true;
+
+                selectMode = getSelectionModeForEvent(e);
+                shiftChoseMode = e.shiftKey;
+
+                that.repaintAll();
 
                 return true;
             }
@@ -1006,9 +1039,13 @@ export default function CPCanvas(controller) {
             if (!this.capture)
                 return false;
 
-            var
+            if (!e.shiftKey) {
+                shiftChoseMode = false;
+            }
+
+            let
                 p = coordToDocumentInt({x: mouseX, y: mouseY}),
-                square = e.shiftKey,
+                square = e.shiftKey && !shiftChoseMode,
                 
                 squareDist = ~~Math.max(Math.abs(p.x - firstClick.x), Math.abs(p.y - firstClick.y));
 
@@ -1035,7 +1072,7 @@ export default function CPCanvas(controller) {
 
         this.mouseUp = function (e, button, pressure) {
             if (this.capture && button == selectingButton) {
-                artwork.rectangleSelection(curRect);
+                artwork.rectangleSelection(curRect, selectMode, controller.getSelectionOptions().feather);
                 curRect.makeEmpty();
 
                 that.repaintAll();
@@ -1058,8 +1095,357 @@ export default function CPCanvas(controller) {
     CPRectSelectionMode.prototype = Object.create(CPMode.prototype);
     CPRectSelectionMode.prototype.constructor = CPRectSelectionMode;
 
+    /**
+     * Lasso selection, which supports both freehand and straight edges, which can be mixed within one shape:
+     *
+     * - Dragging draws a freehand outline. A shape made of just one drag is completed when the button is released.
+     * - Clicking places a corner of a straight-edged (polygonal) outline. Once a corner has been placed, the shape
+     *   stays open (further drags add freehand sections) until it's closed by clicking the starting point,
+     *   double-clicking, or pressing Enter.
+     * - Escape cancels the shape, Backspace removes the most recent point.
+     * - Holding Shift while placing a corner constrains the new edge to a multiple of 45 degrees.
+     */
+    function CPLassoSelectionMode() {
+        const
+            // Minimum distance the mouse must move (in screen pixels) before we record a new freehand point
+            MIN_POINT_SPACING = 2,
+            // Distance the mouse must move (in screen pixels) while pressed for the press to count as a drag
+            DRAG_THRESHOLD = 3,
+            // Clicking within this distance (in screen pixels) of the starting point closes the shape
+            CLOSE_DISTANCE = 6,
+            DOUBLE_CLICK_MSEC = 400,
+
+            self = this;
+
+        let
+            /**
+             * Points of the lasso in document coordinates
+             *
+             * @type {{x: number, y: number}[]}
+             */
+            points = [],
+
+            /**
+             * True while a shape is in progress (between the first press and its completion)
+             */
+            active = false,
+
+            /**
+             * True if the shape has straight-edge corners placed by clicking (so it stays open until explicitly
+             * closed)
+             */
+            hasCorners = false,
+
+            pressed = false,
+            pressIsDrag = false,
+            pressStart = null,
+            lastScreenPoint = null,
+            selectingButton = -1,
+
+            lastClickTime = 0,
+            lastClickPos = null,
+
+            /**
+             * The position of the mouse in document coordinates while hovering between clicks (for drawing the
+             * pending edge)
+             *
+             * @type {?{x: number, y: number}}
+             */
+            hoverPoint = null,
+
+            selectMode;
+
+        function mousePos() {
+            return {x: mouseX, y: mouseY};
+        }
+
+        function screenDistance(a, b) {
+            return Math.sqrt((a.x - b.x) * (a.x - b.x) + (a.y - b.y) * (a.y - b.y));
+        }
+
+        function isNearStart() {
+            return points.length >= 3 && screenDistance(mousePos(), coordToDisplay(points[0])) <= CLOSE_DISTANCE;
+        }
+
+        /**
+         * Get the document position of the mouse, constrained to a 45 degree angle from the previous point if Shift
+         * is held.
+         *
+         * @param {MouseEvent} e
+         */
+        function getCornerPosition(e) {
+            let
+                p = coordToDocument(mousePos());
+
+            if (e.shiftKey && points.length > 0) {
+                let
+                    last = points[points.length - 1],
+                    dx = p.x - last.x,
+                    dy = p.y - last.y,
+                    snap = Math.PI / 4,
+                    angle = Math.round(Math.atan2(dy, dx) / snap) * snap,
+                    unitX = Math.cos(angle),
+                    unitY = Math.sin(angle),
+                    length = dx * unitX + dy * unitY;
+
+                p = {x: last.x + unitX * length, y: last.y + unitY * length};
+            }
+
+            return p;
+        }
+
+        /**
+         * While a shape is open, we handle Enter/Escape/Backspace ourselves. This listener runs in the capture phase
+         * so that it can stop those keys from also triggering the menu shortcuts (e.g. Backspace would otherwise
+         * clear the selected pixels!)
+         *
+         * @param {KeyboardEvent} e
+         */
+        function onKeyDownCapture(e) {
+            if (!active) {
+                return;
+            }
+
+            switch (e.key) {
+                case "Enter":
+                    finish();
+                break;
+                case "Escape":
+                    cancel();
+                break;
+                case "Backspace":
+                case "Delete":
+                    if (!pressed) {
+                        if (points.length > 1) {
+                            points.pop();
+                            that.repaintAll();
+                        } else {
+                            cancel();
+                        }
+                    }
+                break;
+                default:
+                    return;
+            }
+
+            e.preventDefault();
+            e.stopImmediatePropagation();
+        }
+
+        function reset() {
+            points = [];
+            active = false;
+            hasCorners = false;
+            pressed = false;
+            pressIsDrag = false;
+            hoverPoint = null;
+            selectingButton = -1;
+            lastClickTime = 0;
+            self.capture = false;
+
+            window.removeEventListener("keydown", onKeyDownCapture, true);
+        }
+
+        function finish() {
+            let
+                shape = points;
+
+            reset();
+
+            artwork.lassoSelection(shape, selectMode, controller.getSelectionOptions().feather);
+
+            that.repaintAll();
+        }
+
+        function cancel() {
+            reset();
+            that.repaintAll();
+        }
+
+        this.isReplacingSelection = () => active && selectMode === CPArtwork.SELECTION_MODE_REPLACE;
+
+        this.mouseDown = function(e, button, pressure) {
+            if (pressed || button != BUTTON_PRIMARY || key.isPressed("space")) {
+                return false;
+            }
+
+            if (!active) {
+                selectMode = getSelectionModeForEvent(e);
+
+                active = true;
+                hasCorners = false;
+                points = [coordToDocument(mousePos())];
+
+                window.addEventListener("keydown", onKeyDownCapture, true);
+            } else {
+                if (isNearStart() || Date.now() - lastClickTime < DOUBLE_CLICK_MSEC && screenDistance(mousePos(), lastClickPos) <= CLOSE_DISTANCE) {
+                    finish();
+                    return true;
+                }
+
+                points.push(getCornerPosition(e));
+            }
+
+            pressed = true;
+            pressIsDrag = false;
+            pressStart = mousePos();
+            lastScreenPoint = pressStart;
+            selectingButton = button;
+            hoverPoint = null;
+
+            // Only capture events while the button is held, so the user can pan the canvas between clicks
+            this.capture = true;
+
+            that.repaintAll();
+
+            return true;
+        };
+
+        this.mouseDrag = function(e) {
+            if (!pressed) {
+                return false;
+            }
+
+            let
+                pos = mousePos();
+
+            if (!pressIsDrag && screenDistance(pos, pressStart) >= DRAG_THRESHOLD) {
+                pressIsDrag = true;
+            }
+
+            if (pressIsDrag && screenDistance(pos, lastScreenPoint) >= MIN_POINT_SPACING) {
+                lastScreenPoint = pos;
+                points.push(coordToDocument(pos));
+
+                that.repaintAll();
+            }
+
+            return true;
+        };
+
+        this.mouseUp = function(e, button, pressure) {
+            if (!pressed || button != selectingButton) {
+                return false;
+            }
+
+            pressed = false;
+            selectingButton = -1;
+            this.capture = false;
+
+            if (pressIsDrag) {
+                points.push(coordToDocument(mousePos()));
+
+                if (!hasCorners) {
+                    // A simple freehand lasso
+                    finish();
+                    return true;
+                }
+
+                lastClickTime = 0;
+            } else {
+                // A click, so we're drawing a polygon now
+                hasCorners = true;
+                lastClickTime = Date.now();
+                lastClickPos = mousePos();
+            }
+
+            that.repaintAll();
+
+            return true;
+        };
+
+        this.mouseMove = function(e) {
+            if (active && !pressed) {
+                hoverPoint = getCornerPosition(e);
+                that.repaintAll();
+            }
+        };
+
+        this.paint = function() {
+            if (!active || points.length === 0) {
+                return;
+            }
+
+            canvasContext.lineWidth = 1;
+            canvasContext.beginPath();
+
+            for (let i = 0; i < points.length; i++) {
+                let
+                    p = coordToDisplay(points[i]);
+
+                if (i == 0) {
+                    canvasContext.moveTo(p.x, p.y);
+                } else {
+                    canvasContext.lineTo(p.x, p.y);
+                }
+            }
+
+            if (hoverPoint) {
+                let
+                    p = coordToDisplay(hoverPoint);
+
+                canvasContext.lineTo(p.x, p.y);
+            }
+
+            canvasContext.stroke();
+
+            // Show a handle on the starting point when hovering over it, to show that clicking will close the shape
+            if (hasCorners && !pressed && isNearStart()) {
+                let
+                    p = coordToDisplay(points[0]);
+
+                canvasContext.strokeRect(Math.round(p.x) - 3.5, Math.round(p.y) - 3.5, 7, 7);
+            }
+        };
+
+        this.enter = function() {
+            setCursor(CURSOR_CROSSHAIR);
+        };
+
+        this.leave = function() {
+            // Abandon any lasso in progress
+            cancel();
+
+            CPMode.prototype.leave.call(this);
+        };
+    }
+
+    CPLassoSelectionMode.prototype = Object.create(CPMode.prototype);
+    CPLassoSelectionMode.prototype.constructor = CPLassoSelectionMode;
+
+    /**
+     * Click to select the region of similar color around the clicked point.
+     */
+    function CPMagicWandMode() {
+        this.mouseDown = function(e, button, pressure) {
+            if (button == BUTTON_PRIMARY && !key.isPressed("space")) {
+                let
+                    pf = coordToDocument({x: mouseX, y: mouseY}),
+                    options = controller.getSelectionOptions();
+
+                if (artwork.isPointWithin(pf.x, pf.y)) {
+                    artwork.magicWandSelection(pf.x, pf.y, getSelectionModeForEvent(e), options);
+                } else if (getSelectionModeForEvent(e) === CPArtwork.SELECTION_MODE_REPLACE) {
+                    // Clicking outside the document deselects
+                    artwork.deselectAll();
+                }
+
+                that.repaintAll();
+
+                return true;
+            }
+        };
+
+        this.enter = function() {
+            setCursor(CURSOR_CROSSHAIR);
+        };
+    }
+
+    CPMagicWandMode.prototype = Object.create(CPMode.prototype);
+    CPMagicWandMode.prototype.constructor = CPMagicWandMode;
+
     function CPMoveToolMode() {
-        var 
+        let 
             lastPoint,
             copyMode,
             firstMove = false;
@@ -1078,7 +1464,7 @@ export default function CPCanvas(controller) {
 
         this.mouseDrag = throttle(25, function(e) {
             if (this.capture) {
-                var
+                let
                     p = coordToDocument({x: mouseX, y: mouseY}),
 
                     moveFloat = {x: p.x - lastPoint.x, y: p.y - lastPoint.y},
@@ -1141,7 +1527,7 @@ export default function CPCanvas(controller) {
             DRAG_SW_CORNER = 6,
             DRAG_W_EDGE = 7;
 
-        var
+        let
             /** @type {CPTransform} The current transformation */
             affine,
             /** @type {CPRect} The initial document rectangle to transform */
@@ -1199,7 +1585,7 @@ export default function CPCanvas(controller) {
 
             // Are we dragging an edge?
             for (let i = 0; i < corners.points.length; i++) {
-                var
+                let
                     edgeP1 = corners.points[i],
                     edgeP2 = corners.points[(i + 1) % corners.points.length],
 
@@ -1232,7 +1618,7 @@ export default function CPCanvas(controller) {
         }
 
         function setCursorForHandles() {
-            var
+            let
                 corners = cornersToDisplayPolygon(),
                 mouse = {x: mouseX, y: mouseY},
                 dragAction = classifyDragAction(corners, mouse);
@@ -1279,7 +1665,7 @@ export default function CPCanvas(controller) {
 
         this.mouseDown = function(e, button, pressure) {
             if (!this.capture && button == BUTTON_PRIMARY && !e.altKey && !key.isPressed("space")) {
-                var
+                let
                     corners = cornersToDisplayPolygon();
 
                 draggingMode = classifyDragAction(corners, {x: mouseX, y: mouseY});
@@ -1300,7 +1686,7 @@ export default function CPCanvas(controller) {
                 MIN_SCALE = 0.001;
 
             if (this.capture) {
-                var
+                let
                     dragPointDisplay = {x: mouseX, y: mouseY};
 
                 switch (draggingMode) {
@@ -1395,7 +1781,7 @@ export default function CPCanvas(controller) {
 
                         // Does user want proportional resize?
                         if (e.shiftKey) {
-                            var
+                            let
                                 largestScale = Math.max(scaleX, scaleY);
 
                             scaleX = largestScale;
@@ -1518,7 +1904,7 @@ export default function CPCanvas(controller) {
         };
 
         this.paint = function() {
-            var
+            let
                 corners = cornersToDisplayPolygon().points,
                 handles = new Array(corners.length * 2);
 
@@ -1528,7 +1914,7 @@ export default function CPCanvas(controller) {
             }
 
             for (let i = 0; i < corners.length; i++) {
-                var
+                let
                     edgeP1 = corners[i],
                     edgeP2 = corners[(i + 1) % corners.length],
 
@@ -1561,7 +1947,7 @@ export default function CPCanvas(controller) {
             CPMode.prototype.enter.call(this);
 
             // Start off with the identity transform
-            var
+            let
                 initial = artwork.transformAffineBegin(),
                 initialSelection;
 
@@ -1595,7 +1981,7 @@ export default function CPCanvas(controller) {
     CPTransformMode.prototype.constructor = CPTransformMode;
 
     function CPRotateCanvasMode() {
-        var 
+        let 
             firstClick,
             initAngle = 0.0,
             initTransform,
@@ -1626,7 +2012,7 @@ export default function CPCanvas(controller) {
 
         this.mouseDrag = function(e) {
             if (this.capture) {
-                var
+                let
                     p = {x: mouseX, y: mouseY},
 
                     displayCenter = {x: $(canvas).width() / 2, y: $(canvas).height() / 2},
@@ -1742,7 +2128,7 @@ export default function CPCanvas(controller) {
     }
 
     function checkCurrentLayerIsVisible() {
-        var
+        let
             activeLayer = artwork.getActiveLayer();
 
         if (!(activeLayer.visible && activeLayer.ancestorsAreVisible())) {
@@ -1765,7 +2151,7 @@ export default function CPCanvas(controller) {
      * @returns {boolean} True if we should draw to the current layer
      */
     function shouldDrawToThisLayer() {
-        var
+        let
             activeLayer = artwork.getActiveLayer();
 
         if (activeLayer instanceof CPLayerGroup && !artwork.isEditingMask()) {
@@ -1787,7 +2173,7 @@ export default function CPCanvas(controller) {
      * @param offset The present pixel offset of the drawing in this axis
      */
     function updateScrollBar(scrollbar, visMin, visWidth, viewSize, offset) {
-        var
+        let
             xMin = visMin - viewSize - offset + visWidth / 4,
             xMax = visMin + visWidth - offset - visWidth / 4;
         
@@ -1803,7 +2189,7 @@ export default function CPCanvas(controller) {
            return;
        }
 
-       var
+       let
            visibleRect = getRefreshArea(new CPRect(0, 0, artworkCanvas.width, artworkCanvas.height));
 
        updateScrollBar(horzScroll, visibleRect.left, visibleRect.getWidth(), $(canvas).width(), that.getOffset().x);
@@ -1832,7 +2218,7 @@ export default function CPCanvas(controller) {
      * Convert a canvas-relative coordinate into document coordinates.
      */
     function coordToDocumentInt(coord) {
-        var
+        let
             result = coordToDocument(coord);
         
         result.x = Math.floor(result.x);
@@ -1845,7 +2231,7 @@ export default function CPCanvas(controller) {
      * Convert a {x: pageX, y: pageY} co-ordinate pair from a mouse event to canvas-relative coordinates.
      */
     function mouseCoordToCanvas(coord) {
-        var
+        let
             rect = canvas.getBoundingClientRect();
 
         return {x: coord.x - rect.left - window.pageXOffset, y: coord.y - rect.top - window.pageYOffset};
@@ -1856,7 +2242,7 @@ export default function CPCanvas(controller) {
     }
 
     function coordToDisplayInt(p) {
-        var
+        let
             result = coordToDisplay(p);
         
         result.x = Math.round(result.x);
@@ -1872,11 +2258,11 @@ export default function CPCanvas(controller) {
      * @returns {*[]}
      */
     function rectToDisplay(rect) {
-        var
+        let
             center = coordToDisplay({x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2}),
             coords = rect.toPoints();
 
-        for (var i = 0; i < coords.length; i++) {
+        for (let i = 0; i < coords.length; i++) {
             coords[i] = coordToDisplayInt(coords[i]);
 
             // Need to inset the co-ordinates by 0.5 display pixels for the line to pass through the middle of the display pixel
@@ -1891,7 +2277,7 @@ export default function CPCanvas(controller) {
         context.beginPath();
 
         context.moveTo(coords[0].x, coords[0].y);
-        for (var i = 1; i < coords.length; i++) {
+        for (let i = 1; i < coords.length; i++) {
             context.lineTo(coords[i].x, coords[i].y);
         }
         context.lineTo(coords[0].x, coords[0].y);
@@ -1907,10 +2293,58 @@ export default function CPCanvas(controller) {
     }
 
     /**
+     * Stroke the outline of the artwork's current selection.
+     *
+     * @param {CanvasRenderingContext2D} context
+     */
+    function plotSelection(context) {
+        if (artwork.isSelectionRectangular()) {
+            plotSelectionRect(context, artwork.getSelectionRect());
+            return;
+        }
+
+        let
+            outline = artwork.getSelectionOutline();
+
+        if (outline.length === 0) {
+            /*
+             * No pixels are more than 50% selected (e.g. a small, heavily-feathered selection), so show the bounds
+             * of the selection instead so the user knows something is selected.
+             */
+            plotSelectionRect(context, artwork.getSelectionRect());
+            return;
+        }
+
+        /*
+         * Each loop is stroked as a single continuous path, so that the dash pattern flows smoothly around it (even
+         * along diagonal staircases made of many tiny segments).
+         */
+        context.beginPath();
+
+        for (let loop of outline) {
+            for (let i = 0; i < loop.length; i += 2) {
+                let
+                    p = coordToDisplayInt({x: loop[i], y: loop[i + 1]});
+
+                // Offset by half a pixel so the line passes through the middle of the display pixels
+                if (i === 0) {
+                    context.moveTo(p.x + 0.5, p.y + 0.5);
+                } else {
+                    context.lineTo(p.x + 0.5, p.y + 0.5);
+                }
+            }
+
+            context.closePath();
+        }
+
+        context.stroke();
+    }
+
+    /**
      * Take a CPRect of document coordinates and return a CPRect of canvas coordinates to repaint for that region.
      */
     function getRefreshArea(r) {
-        var
+        let
             p1 = coordToDisplayInt({x: r.left - 1, y: r.top - 1}),
             p2 = coordToDisplayInt({x: r.left - 1, y: r.bottom}),
             p3 = coordToDisplayInt({x: r.right, y: r.top - 1}),
@@ -1932,7 +2366,7 @@ export default function CPCanvas(controller) {
      * Adjust the current offset to bring the center of the artwork to the center of the canvas
      */
     function centerCanvas() {
-        var
+        let
             width = canvas.width,
             height = canvas.height,
         
@@ -2002,7 +2436,7 @@ export default function CPCanvas(controller) {
      * Get the rotation as the nearest number of whole 90 degree clockwise rotations ([0..3])
      */
     this.getRotation90 = function() {
-        var
+        let
             rotation = Math.round(this.getRotation() / Math.PI * 2);
         
         // Just in case:
@@ -2026,7 +2460,7 @@ export default function CPCanvas(controller) {
         zoom = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
         
         if (that.getZoom() != zoom) {
-            var 
+            let 
                 offset = that.getOffset();
             
             that.setOffset(
@@ -2048,7 +2482,7 @@ export default function CPCanvas(controller) {
     
     // More advanced zoom methods
     function zoomOnCenter(zoom) {
-        var 
+        let 
             width = $(canvas).width(),
             height = $(canvas).height();
             
@@ -2069,7 +2503,7 @@ export default function CPCanvas(controller) {
     };
 
     this.resetRotation = function() {
-        var
+        let
             center = {x: canvas.width / 2, y: canvas.height / 2},
 
             rotTrans = new CPTransform();
@@ -2331,7 +2765,7 @@ export default function CPCanvas(controller) {
     }
     
     this.paint = function() {
-        var
+        let
             drawingWasClipped = false;
         
         scheduledRepaint = false;
@@ -2399,18 +2833,18 @@ export default function CPCanvas(controller) {
 
         canvasContext.lineWidth = 1.0;
         
-        // Draw the artwork selection so long as we're not in the middle of selecting a new rectangle
-        if (!artwork.getSelection().isEmpty() && !(modeStack.peek() instanceof CPRectSelectionMode && modeStack.peek().capture)) {
+        // Draw the artwork selection so long as we're not in the middle of replacing it with a new one
+        if (artwork.hasSelection() && !(modeStack.peek().isReplacingSelection && modeStack.peek().isReplacingSelection())) {
             canvasContext.setLineDash([3, 2]);
             
-            plotSelectionRect(canvasContext, artwork.getSelection());
+            plotSelection(canvasContext);
             
             canvasContext.setLineDash([]);
         }
         
         // Draw grid
         if (showGrid) {
-            var
+            let
                 bounds = artwork.getBounds(),
                 
                 gridVisualPitch = zoom * gridSize;
@@ -2490,11 +2924,11 @@ export default function CPCanvas(controller) {
     };
 
     controller.on("toolChange", function(tool, toolInfo) {
-        var
+        let
             newMode = drawingModes[toolInfo.strokeMode];
 
         // If we currently have any drawing modes active, switch them to the drawing mode of the new tool
-        for (var i = 0; i < modeStack.modes.length; i++) {
+        for (let i = 0; i < modeStack.modes.length; i++) {
             if (modeStack.modes[i] instanceof CPDrawingMode) {
                 modeStack.modes[i].leave();
                 modeStack.modes[i] = newMode;
@@ -2508,7 +2942,7 @@ export default function CPCanvas(controller) {
     });
     
     controller.on("modeChange", function(mode) {
-        var
+        let
             newMode;
 
         switch (mode) {
@@ -2526,6 +2960,14 @@ export default function CPCanvas(controller) {
 
             case ChickenPaint.M_RECT_SELECTION:
                 newMode = rectSelectionMode;
+                break;
+
+            case ChickenPaint.M_LASSO_SELECTION:
+                newMode = lassoSelectionMode;
+                break;
+
+            case ChickenPaint.M_MAGIC_WAND:
+                newMode = magicWandMode;
                 break;
     
             case ChickenPaint.M_MOVE_TOOL:
@@ -2581,6 +3023,8 @@ export default function CPCanvas(controller) {
     floodFillMode = new CPFloodFillMode();
     gradientFillMode = new CPGradientFillMode();
     rectSelectionMode = new CPRectSelectionMode();
+    lassoSelectionMode = new CPLassoSelectionMode();
+    magicWandMode = new CPMagicWandMode();
     moveToolMode = new CPMoveToolMode();
     transformMode = new CPTransformMode();
 
@@ -2633,7 +3077,7 @@ export default function CPCanvas(controller) {
      * background https://bugs.chromium.org/p/chromium/issues/detail?id=588434
      */
     document.addEventListener("visibilitychange", function() {
-        var
+        let
             oldHeight = canvas.height + $(canvasContainerBottom).outerHeight();
 
         canvas.width = 1;
@@ -2665,14 +3109,14 @@ export default function CPCanvas(controller) {
     });
     
     horzScroll.on("valueChanged", function(value) {
-        var 
+        let 
             p = that.getOffset();
         
         that.setOffset(-value, p.y);
     });
     
     vertScroll.on("valueChanged", function(value) {
-        var 
+        let 
             p = that.getOffset();
         
         that.setOffset(p.x, -value);
@@ -2680,7 +3124,7 @@ export default function CPCanvas(controller) {
     
     this.setInterpolation(false);
 
-    var
+    let
         canvasSpacingWrapper = document.createElement("div");
     
     canvasSpacingWrapper.className = 'chickenpaint-canvas-container-wrapper';

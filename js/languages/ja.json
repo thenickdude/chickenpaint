@@ -87,6 +87,9 @@
     "Blend": "混色",
     "Spacing": "間隔",
     "Scattering": "散乱",
+    "Control brush opacity with pen pressure": "筆圧で不透明度を調整",
+    "Control brush size with pen pressure": "筆圧でブラシサイズを調整",
+    "Control brush scattering with pen pressure": "筆圧で散乱を調整",
     "Smoothing": "手ぶれ補正",
   
   "Color swatches": "カラーセット",
@@ -133,6 +136,13 @@
   
   "Tools": "ツール",
     "Marquee": "選択範囲",
+    "Lasso": "なげなわ",
+    "Magic wand": "自動選択",
+    "Feather": "ぼかし",
+    "Tolerance": "許容値",
+    "Contiguous": "隣接",
+    "Drag to draw freehand, or click to place corners for straight edges. Click the starting point, double-click or press Enter to finish. Backspace removes the last point, Esc cancels.": "ドラッグでフリーハンド、クリックで頂点を打つと直線で選択できます。始点をクリック、ダブルクリック、またはEnterで確定します。Backspaceで最後の頂点を削除、Escでキャンセルします。",
+    "Hold Shift to add to the selection, Alt (Option) to subtract from it, or both to intersect.": "Shiftで選択範囲に追加、Alt（Option）で選択範囲から削除、両方で選択範囲との共通範囲になります。",
     "Move tool": "移動",
     "Flood fill": "塗り潰し",
     "Gradient fill": "グラデーション",

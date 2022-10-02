@@ -195,7 +195,7 @@ describe("CPArtwork", function() {
 			
 			artwork.getActiveLayer().image.clearAll(0xFFFFFFFF);
 			
-			artwork.setSelection(new CPRect(0, 0, 1, 1));
+			artwork._setSelectionRect(new CPRect(0, 0, 1, 1));
 			
 			artwork.on("updateRegion", function(rect) {
 				updatedRegion.union(rect);
@@ -215,7 +215,7 @@ describe("CPArtwork", function() {
 			
 			artwork.getActiveLayer().image.clearAll(0xFFFFFFFF);
 			
-			artwork.setSelection(new CPRect(0, 0, 1, 1));
+			artwork._setSelectionRect(new CPRect(0, 0, 1, 1));
 			
 			artwork.move(1, 0, false);
 			
@@ -353,7 +353,7 @@ describe("CPArtwork", function() {
 		{
 			let
 				pre = function() {
-					this.setSelection(new CPRect(1, 1, 2, 2));
+					this._setSelectionRect(new CPRect(1, 1, 2, 2));
 				},
 				beforeImage = `
 					....

@@ -1,0 +1,658 @@
+/*
+	ChickenPaint
+
+	ChickenPaint is a translation of ChibiPaint from Java to JavaScript
+	by Nicholas Sherlock / Chicken Smoothie.
+
+	ChibiPaint is Copyright (c) 2006-2008 Marc Schefer
+
+	ChickenPaint is free software: you can redistribute it and/or modify
+	it under the terms of the GNU General Public License as published by
+	the Free Software Foundation, either version 3 of the License, or
+	(at your option) any later version.
+
+	ChickenPaint is distributed in the hope that it will be useful,
+	but WITHOUT ANY WARRANTY; without even the implied warranty of
+	MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+	GNU General Public License for more details.
+
+	You should have received a copy of the GNU General Public License
+	along with ChickenPaint. If not, see <http://www.gnu.org/licenses/>.
+*/
+
+import assert from "assert";
+
+import CPSelection from "../js/engine/CPSelection.js";
+import CPColorBmp from "../js/engine/CPColorBmp.js";
+import CPGreyBmp from "../js/engine/CPGreyBmp.js";
+import CPRect from "../js/util/CPRect.js";
+import CPTransform from "../js/util/CPTransform.js";
+import TestUtil from "./lib/TestUtil.js";
+
+/**
+ * Render the selection as a string of "O" (selected), "." (unselected) and "~" (partially selected).
+ *
+ * @param {CPSelection} selection
+ * @param {int} width
+ * @param {int} height
+ */
+function selectionAsString(selection, width, height) {
+	let
+		result = "";
+
+	for (let y = 0; y < height; y++) {
+		for (let x = 0; x < width; x++) {
+			let
+				value = selection.getValue(x, y);
+
+			result += value === 255 ? "O" : value === 0 ? "." : "~";
+		}
+		result += "\n";
+	}
+
+	return result;
+}
+
+function stripIndent(text) {
+	return text.split("\n").map(line => line.trim()).filter(line => line.length).join("\n") + "\n";
+}
+
+/**
+ * Build a selection with the given pattern ("O" selected, "." unselected)
+ */
+function selectionFromString(text) {
+	let
+		mask = TestUtil.greyBitmapFromString(text),
+		selection = new CPSelection(mask.width, mask.height);
+
+	selection.combineShape(mask, mask.getBounds(), CPSelection.MODE_REPLACE);
+
+	return selection;
+}
+
+describe("CPSelection", function() {
+	describe("#hasSelection", function() {
+		it("should start with nothing selected, and the whole document editable", function() {
+			let
+				selection = new CPSelection(10, 10);
+
+			assert(!selection.hasSelection());
+			assert(selection.getBounds().equals(new CPRect(0, 0, 10, 10)));
+			assert(selection.getSelectionRect().isEmpty());
+			assert.strictEqual(selection.getValue(5, 5), 255);
+		});
+
+		it("should be cleared by clearSelection() even after mask operations", function() {
+			let
+				selection = new CPSelection(10, 10);
+
+			selection.setSelectionRect(new CPRect(0, 0, 5, 5));
+			selection.combineRect(new CPRect(3, 3, 8, 8), CPSelection.MODE_ADD);
+			assert(selection.isMask());
+
+			selection.clearSelection();
+
+			assert(!selection.hasSelection());
+			assert(selection.getBounds().equals(new CPRect(0, 0, 10, 10)));
+		});
+
+		it("should treat setting an empty rectangle as deselecting", function() {
+			let
+				selection = new CPSelection(10, 10);
+
+			selection.setSelectionRect(new CPRect(1, 1, 3, 3));
+			selection.setSelectionRect(new CPRect(0, 0, 0, 0));
+
+			assert(!selection.hasSelection());
+			assert(selection.getBounds().equals(new CPRect(0, 0, 10, 10)));
+		});
+	});
+
+	describe("#combineRect", function() {
+		it("should add rectangles", function() {
+			let
+				selection = new CPSelection(4, 3);
+
+			selection.combineRect(new CPRect(0, 0, 2, 2), CPSelection.MODE_REPLACE);
+			selection.combineRect(new CPRect(2, 1, 4, 3), CPSelection.MODE_ADD);
+
+			assert.strictEqual(selectionAsString(selection, 4, 3), stripIndent(`
+				OO..
+				OOOO
+				..OO
+			`));
+			assert(selection.isMask());
+			assert(!selection.isRectangular());
+			assert(selection.getSelectionRect().equals(new CPRect(0, 0, 4, 3)));
+		});
+
+		it("should subtract rectangles and shrink the bounds", function() {
+			let
+				selection = new CPSelection(4, 3);
+
+			selection.combineRect(new CPRect(0, 0, 4, 3), CPSelection.MODE_REPLACE);
+			selection.combineRect(new CPRect(2, 0, 4, 3), CPSelection.MODE_SUBTRACT);
+			selection.combineRect(new CPRect(0, 0, 1, 1), CPSelection.MODE_SUBTRACT);
+
+			assert.strictEqual(selectionAsString(selection, 4, 3), stripIndent(`
+				.O..
+				OO..
+				OO..
+			`));
+			assert(selection.getSelectionRect().equals(new CPRect(0, 0, 2, 3)));
+		});
+
+		it("should simplify back to a rectangle when possible", function() {
+			let
+				selection = new CPSelection(4, 3);
+
+			selection.combineRect(new CPRect(0, 0, 4, 3), CPSelection.MODE_REPLACE);
+			selection.combineRect(new CPRect(2, 0, 4, 3), CPSelection.MODE_SUBTRACT);
+
+			assert(selection.isRectangular());
+			assert(selection.getSelectionRect().equals(new CPRect(0, 0, 2, 3)));
+		});
+
+		it("should become empty when everything is subtracted", function() {
+			let
+				selection = new CPSelection(4, 3);
+
+			selection.combineRect(new CPRect(1, 1, 3, 3), CPSelection.MODE_REPLACE);
+			selection.combineRect(new CPRect(0, 0, 4, 3), CPSelection.MODE_SUBTRACT);
+
+			assert(!selection.hasSelection());
+		});
+
+		it("should not create a selection by subtracting from nothing", function() {
+			let
+				selection = new CPSelection(4, 3);
+
+			selection.combineRect(new CPRect(1, 1, 3, 3), CPSelection.MODE_SUBTRACT);
+
+			assert(!selection.hasSelection());
+		});
+
+		it("should intersect rectangles", function() {
+			let
+				selection = new CPSelection(4, 3);
+
+			selection.combineRect(new CPRect(0, 0, 3, 3), CPSelection.MODE_REPLACE);
+			selection.combineRect(new CPRect(1, 1, 4, 3), CPSelection.MODE_INTERSECT);
+
+			assert(selection.isRectangular());
+			assert(selection.getSelectionRect().equals(new CPRect(1, 1, 3, 3)));
+		});
+
+		it("should feather the edges of a rectangle", function() {
+			let
+				selection = new CPSelection(40, 40);
+
+			selection.combineRect(new CPRect(10, 10, 30, 30), CPSelection.MODE_REPLACE, 4);
+
+			assert(selection.isMask());
+			assert.strictEqual(selection.getValue(20, 20), 255);
+			assert.strictEqual(selection.getValue(0, 0), 0);
+
+			let
+				edge = selection.getValue(10, 20);
+
+			assert(edge > 0 && edge < 255, "Edge pixel should be partially selected, was " + edge);
+
+			// Feathering should be symmetric
+			assert.strictEqual(selection.getValue(10, 20), selection.getValue(29, 20));
+			assert.strictEqual(selection.getValue(20, 10), selection.getValue(20, 29));
+
+			// Should spread outside the original rect too
+			assert(selection.getValue(9, 20) > 0);
+			assert(selection.getBounds().getWidth() > 20);
+		});
+	});
+
+	describe("#combinePolygon", function() {
+		it("should select the inside of a polygon", function() {
+			let
+				selection = new CPSelection(10, 10);
+
+			selection.combinePolygon([{x: 2, y: 2}, {x: 8, y: 2}, {x: 8, y: 8}, {x: 2, y: 8}], CPSelection.MODE_REPLACE);
+
+			// Pixel-aligned square should come out as a hard rectangle
+			assert(selection.isRectangular());
+			assert(selection.getSelectionRect().equals(new CPRect(2, 2, 8, 8)));
+		});
+
+		it("should antialias diagonal edges", function() {
+			let
+				selection = new CPSelection(10, 10);
+
+			selection.combinePolygon([{x: 0, y: 0}, {x: 10, y: 0}, {x: 0, y: 10}], CPSelection.MODE_REPLACE);
+
+			assert(selection.isMask());
+			assert.strictEqual(selection.getValue(1, 1), 255);
+			assert.strictEqual(selection.getValue(8, 8), 0);
+
+			// Pixel straddling the diagonal edge should be about half selected
+			let
+				edge = selection.getValue(4, 5);
+
+			assert(edge > 64 && edge < 192, "Edge pixel should be about half selected, was " + edge);
+		});
+	});
+
+	describe("#createColorRangeShape", function() {
+		const
+			image = TestUtil.colorBitmapFromString(`
+				RRXRR
+				RRXRR
+				XXXXX
+				RRXR.
+			`);
+
+		it("should select contiguous matching pixels", function() {
+			let
+				{shape, bounds} = CPSelection.createColorRangeShape(image, 0, 0, 0, true);
+
+			assert.strictEqual(TestUtil.greyBitmapAsString(shape), stripIndent(`
+				OO...
+				OO...
+				.....
+				.....
+			`));
+			assert(bounds.equals(new CPRect(0, 0, 2, 2)));
+		});
+
+		it("should select all matching pixels when not contiguous", function() {
+			let
+				{shape, bounds} = CPSelection.createColorRangeShape(image, 0, 0, 0, false);
+
+			assert.strictEqual(TestUtil.greyBitmapAsString(shape), stripIndent(`
+				OO.OO
+				OO.OO
+				.....
+				OO.O.
+			`));
+			assert(bounds.equals(new CPRect(0, 0, 5, 4)));
+		});
+
+		it("should fill around concave shapes", function() {
+			let
+				uShape = TestUtil.colorBitmapFromString(`
+					RXRXR
+					RXRXR
+					RRRXR
+					RXXXR
+					RRRRR
+				`),
+				{shape} = CPSelection.createColorRangeShape(uShape, 0, 0, 0, true);
+
+			assert.strictEqual(TestUtil.greyBitmapAsString(shape), stripIndent(`
+				O.O.O
+				O.O.O
+				OOO.O
+				O...O
+				OOOOO
+			`));
+		});
+
+		it("should respect tolerance", function() {
+			let
+				greys = new CPGreyBmp(4, 1, 8);
+
+			greys.data.set([100, 110, 130, 90]);
+
+			let
+				{shape} = CPSelection.createColorRangeShape(greys, 0, 0, 10, false);
+
+			assert.deepStrictEqual(Array.from(shape.data), [255, 255, 0, 255]);
+		});
+	});
+
+	describe("#restoreUnselected", function() {
+		it("should restore pixels outside a rectangular selection", function() {
+			let
+				original = TestUtil.colorBitmapFromString(`
+					....
+					....
+				`),
+				painted = TestUtil.colorBitmapFromString(`
+					RRRR
+					RRRR
+				`),
+				selection = new CPSelection(4, 2);
+
+			selection.setSelectionRect(new CPRect(1, 0, 3, 1));
+			selection.restoreUnselected(painted, original, painted.getBounds());
+
+			assert.strictEqual(TestUtil.colorBitmapAsString(painted), stripIndent(`
+				.RR.
+				....
+			`));
+		});
+
+		it("should blend partially selected pixels with alpha correctly", function() {
+			let
+				original = new CPColorBmp(1, 1),
+				painted = new CPColorBmp(1, 1),
+				mask = new CPGreyBmp(1, 1, 8),
+				selection = new CPSelection(1, 1);
+
+			// Transparent white original
+			original.data.set([255, 255, 255, 0]);
+			// Opaque red paint
+			painted.data.set([255, 0, 0, 255]);
+
+			mask.data[0] = 128;
+			selection.combineShape(mask, mask.getBounds(), CPSelection.MODE_REPLACE);
+
+			selection.restoreUnselected(painted, original, painted.getBounds());
+
+			// Should be half-opaque red (not pink!)
+			assert.deepStrictEqual(Array.from(painted.data), [255, 0, 0, 128]);
+		});
+
+		it("should blend greyscale bitmaps", function() {
+			let
+				original = new CPGreyBmp(3, 1, 8),
+				painted = new CPGreyBmp(3, 1, 8),
+				mask = new CPGreyBmp(3, 1, 8),
+				selection = new CPSelection(3, 1);
+
+			original.data.set([0, 0, 0]);
+			painted.data.set([200, 200, 200]);
+			mask.data.set([0, 128, 255]);
+
+			selection.combineShape(mask, mask.getBounds(), CPSelection.MODE_REPLACE);
+			selection.restoreUnselected(painted, original, painted.getBounds());
+
+			assert.deepStrictEqual(Array.from(painted.data), [0, 100, 200]);
+		});
+	});
+
+	describe("#getOutline", function() {
+		/**
+		 * Check that the loop visits the expected vertices in cyclic order (in either direction, starting anywhere).
+		 */
+		function assertLoopMatches(loop, expected) {
+			let
+				points = [];
+
+			for (let i = 0; i < loop.length; i += 2) {
+				points.push(loop[i] + "," + loop[i + 1]);
+			}
+
+			let
+				expectedPoints = expected.map(p => p.join(",")),
+				candidates = [expectedPoints, expectedPoints.slice().reverse()];
+
+			assert.strictEqual(points.length, expectedPoints.length, "Loop " + points.join(" ") + " has the wrong vertex count");
+
+			let
+				matched = candidates.some(candidate => {
+					let
+						offset = candidate.indexOf(points[0]);
+
+					return offset !== -1 && points.every((p, i) => p === candidate[(i + offset) % candidate.length]);
+				});
+
+			assert(matched, "Loop " + points.join(" ") + " doesn't match " + expectedPoints.join(" "));
+		}
+
+		/**
+		 * Every edge of every loop (including the closing one) should be axis-aligned.
+		 */
+		function assertLoopsAxisAligned(loops) {
+			for (let loop of loops) {
+				for (let i = 0; i < loop.length; i += 2) {
+					let
+						next = (i + 2) % loop.length;
+
+					assert(loop[i] === loop[next] || loop[i + 1] === loop[next + 1], "Diagonal edge in loop");
+				}
+			}
+		}
+
+		it("should trace the boundary of a mask as a closed loop along pixel edges", function() {
+			let
+				selection = selectionFromString(`
+					OO.
+					O..
+				`),
+				outline = selection.getOutline();
+
+			assert.strictEqual(outline.length, 1);
+			assertLoopMatches(outline[0], [[0, 0], [2, 0], [2, 1], [1, 1], [1, 2], [0, 2]]);
+		});
+
+		it("should give one loop per boundary, including holes", function() {
+			let
+				selection = selectionFromString(`
+					OOO..
+					O.O..
+					OOO.O
+				`),
+				outline = selection.getOutline();
+
+			assert.strictEqual(outline.length, 3);
+			assertLoopsAxisAligned(outline);
+
+			let
+				loopSizes = outline.map(loop => loop.length / 2).sort();
+
+			// Outer square, inner hole, and isolated pixel are all 4-vertex loops
+			assert.deepStrictEqual(loopSizes, [4, 4, 4]);
+		});
+
+		it("should trace a diagonal staircase as one continuous loop", function() {
+			let
+				selection = selectionFromString(`
+					O...
+					OO..
+					OOO.
+					OOOO
+				`),
+				outline = selection.getOutline();
+
+			assert.strictEqual(outline.length, 1);
+			assertLoopsAxisAligned(outline);
+			assertLoopMatches(outline[0], [
+				[0, 0], [1, 0], [1, 1], [2, 1], [2, 2], [3, 2], [3, 3], [4, 3], [4, 4], [0, 4]
+			]);
+		});
+
+		it("should outline a rectangle with its four corners", function() {
+			let
+				selection = new CPSelection(10, 10);
+
+			selection.setSelectionRect(new CPRect(1, 2, 5, 7));
+
+			assert.deepStrictEqual(selection.getOutline(), [[1, 2, 5, 2, 5, 7, 1, 7]]);
+		});
+	});
+
+	describe("#translate", function() {
+		it("should move a mask selection, clipping at the document edges", function() {
+			let
+				selection = selectionFromString(`
+					OO.
+					O..
+					...
+				`);
+
+			selection.translate(2, 1);
+
+			assert.strictEqual(selectionAsString(selection, 3, 3), stripIndent(`
+				...
+				..O
+				..O
+			`));
+			assert(selection.isRectangular());
+		});
+	});
+
+	describe("#flip", function() {
+		it("should mirror a mask selection within the given rectangle", function() {
+			let
+				selection = selectionFromString(`
+					OO.
+					O..
+				`);
+
+			selection.flip(true, new CPRect(0, 0, 3, 2));
+
+			assert.strictEqual(selectionAsString(selection, 3, 2), stripIndent(`
+				.OO
+				..O
+			`));
+		});
+	});
+
+	describe("#transform", function() {
+		it("should transform a mask selection", function() {
+			let
+				selection = selectionFromString(`
+					OO..
+					O...
+					....
+					....
+				`),
+				transform = new CPTransform();
+
+			transform.translate(2, 2);
+			selection.transform(transform, false);
+
+			assert.strictEqual(selectionAsString(selection, 4, 4), stripIndent(`
+				....
+				....
+				..OO
+				..O.
+			`));
+		});
+	});
+
+	describe("#createDiff", function() {
+		it("should convert back and forth between a sequence of selections using only the diffs", function() {
+			const
+				W = 60, H = 40,
+				selection = new CPSelection(W, H),
+				history = [selection.clone()],
+				diffs = [];
+
+			let
+				seed = 12345;
+
+			function random(max) {
+				seed = (seed * 1103515245 + 12345) & 0x7FFFFFFF;
+				return seed % max;
+			}
+
+			function randomRect() {
+				let
+					x1 = random(W), y1 = random(H);
+
+				return new CPRect(x1, y1, x1 + random(W - x1) + 1, y1 + random(H - y1) + 1);
+			}
+
+			for (let i = 0; i < 60; i++) {
+				let
+					before = selection.clone(),
+					mode = random(4);
+
+				switch (random(6)) {
+					case 0:
+						selection.clearSelection();
+					break;
+					case 1:
+						selection.selectAll();
+					break;
+					case 2:
+						selection.combineRect(randomRect(), mode);
+					break;
+					case 3:
+						selection.combineRect(randomRect(), mode, random(4));
+					break;
+					case 4:
+						selection.combinePolygon([
+							{x: random(W), y: random(H)}, {x: random(W), y: random(H)}, {x: random(W), y: random(H)}
+						], mode, random(3));
+					break;
+					case 5:
+						selection.translate(random(10) - 5, random(10) - 5);
+					break;
+				}
+
+				diffs.push(CPSelection.createDiff(before, selection));
+				history.push(selection.clone());
+			}
+
+			// Undo everything
+			for (let i = diffs.length - 1; i >= 0; i--) {
+				selection.applyDiff(diffs[i], false);
+				assert(selection.equals(history[i]), "Undo step " + i + " didn't match");
+			}
+
+			// Redo everything
+			for (let i = 0; i < diffs.length; i++) {
+				selection.applyDiff(diffs[i], true);
+				assert(selection.equals(history[i + 1]), "Redo step " + i + " didn't match");
+			}
+		});
+
+		it("should only store the pixels that changed", function() {
+			let
+				selection = new CPSelection(200, 200);
+
+			selection.combinePolygon([{x: 0, y: 0}, {x: 150, y: 10}, {x: 20, y: 160}], CPSelection.MODE_REPLACE, 2);
+
+			let
+				before = selection.clone();
+
+			selection.combineRect(new CPRect(180, 180, 190, 190), CPSelection.MODE_ADD);
+
+			let
+				diff = CPSelection.createDiff(before, selection);
+
+			assert.strictEqual(CPSelection.getDiffMemorySize(diff), 10 * 10);
+			assert(diff.xorRect.equals(new CPRect(180, 180, 190, 190)));
+		});
+
+		it("should store no pixels for changes between rectangles", function() {
+			let
+				selection = new CPSelection(200, 200);
+
+			selection.setSelectionRect(new CPRect(10, 10, 50, 50));
+
+			let
+				before = selection.clone();
+
+			selection.setSelectionRect(new CPRect(20, 20, 150, 150));
+
+			let
+				diff = CPSelection.createDiff(before, selection);
+
+			assert.strictEqual(CPSelection.getDiffMemorySize(diff), 0);
+			assert(!CPSelection.diffIsEmpty(diff));
+		});
+	});
+
+	describe("#saveState", function() {
+		it("should round-trip through saveState/restoreState", function() {
+			let
+				selection = selectionFromString(`
+					OO..
+					O..O
+				`),
+				state = selection.saveState(),
+				other = new CPSelection(4, 2);
+
+			assert(state.mask.width === 4 && state.mask.height === 2);
+
+			other.restoreState(state);
+
+			assert(other.equals(selection));
+			assert.strictEqual(selectionAsString(other, 4, 2), selectionAsString(selection, 4, 2));
+
+			// Modifying the restored selection should not affect the saved state
+			other.clearSelection();
+			assert(CPSelection.statesEqual(state, selection.saveState()));
+		});
+	});
+});

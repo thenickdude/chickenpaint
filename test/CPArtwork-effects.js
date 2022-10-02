@@ -31,7 +31,7 @@ import CPImageLayer from "../js/engine/CPImageLayer.js";
  * @type CPArtwork
  */
 function selectWholeCanvas() {
-	this.setSelection(this.getBounds());
+	this._setSelectionRect(this.getBounds());
 }
 
 describe("CPArtwork", function() {

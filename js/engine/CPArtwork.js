@@ -32,6 +32,7 @@ import CPBrushManager from "./CPBrushManager.js";
 import CPBrushInfo from "./CPBrushInfo.js";
 import CPUndo from "./CPUndo.js";
 import CPClip from "./CPClip.js";
+import CPSelection from "./CPSelection.js";
 
 import CPColor from "../util/CPColor.js";
 import CPRect from "../util/CPRect.js";
@@ -177,6 +178,8 @@ export default function CPArtwork(_width, _height) {
 
         brushManager = new CPBrushManager(),
 
+        curSelection = new CPSelection(_width, _height),
+
         that = this;
 
     let
@@ -211,8 +214,6 @@ export default function CPArtwork(_width, _height) {
 
         hasUnsavedChanges = false,
         
-        curSelection = new CPRect(0, 0, 0, 0),
-
         /**
          * Points to a buffer which represents all the layers merged together. Since this buffer might be an actual
          * layer from the image stack, you must not write to it through here (you'll damage the image).
@@ -305,21 +306,72 @@ export default function CPArtwork(_width, _height) {
     };
 
     /**
-     * Gets the current selection rect or a rectangle covering the whole canvas if there are no selections
+     * Gets the bounds of the area that painting operations should be applied to.
      * 
      * @returns {CPRect}
      */
-    this.getSelectionAutoSelect = function() {
-        if (!curSelection.isEmpty()) {
-            return this.getSelection();
-        }
+    this.getPaintBounds = function() {
+        return curSelection.getBounds();
+    };
 
-        return this.getBounds();
+    this.hasSelection = function() {
+        return curSelection.hasSelection();
     };
-    
-    this.getSelection = function() {
-        return curSelection.clone();
+
+    /**
+     * Gets the rectangle which encloses the current selection, or an empty rect if nothing is currently selected.
+     *
+     * For non-rectangular selections this is the bounding box of the selection.
+     *
+     * @returns {CPRect}
+     */
+    this.getSelectionRect = function() {
+        return curSelection.getSelectionRect();
     };
+
+    /**
+     * True if the current selection is a simple hard-edged rectangle (rather than an arbitrary mask).
+     *
+     * @returns {boolean}
+     */
+    this.isSelectionRectangular = function() {
+        return curSelection.isRectangular();
+    };
+
+    /**
+     * Get the selection value of the given pixel (0 = unselected, 255 = fully selected). When nothing is selected,
+     * every pixel is considered fully selected.
+     *
+     * @param {int} x
+     * @param {int} y
+     * @returns {int}
+     */
+    this.getSelectionValue = function(x, y) {
+        return curSelection.getValue(x, y);
+    };
+
+    /**
+     * Get the outline of the current selection as a flat array of line segments [x1, y1, x2, y2, ...] in document
+     * coordinates (see CPSelection.getOutline()). Don't modify the result.
+     *
+     * @returns {number[]}
+     */
+    this.getSelectionOutline = function() {
+        return curSelection.getOutline();
+    };
+
+    /**
+     * Restore pixels outside the current selection of the given image (which belongs to the current layer) from the
+     * undo buffer, so that the painting operation which was just performed only affects the selected area.
+     *
+     * The undo buffer must have been prepared with prepareForLayerPaintUndo() before the painting operation began.
+     *
+     * @param {(CPColorBmp|CPGreyBmp)} target
+     * @param {CPRect} rect - The area that was painted
+     */
+    function clipPaintToSelection(target, rect) {
+        curSelection.restoreUnselected(target, target instanceof CPGreyBmp ? undoMask : undoImage, rect);
+    }
 
     function callListenersUpdateRegion(region) {
         that.emitEvent("updateRegion", [region]);
@@ -846,6 +898,8 @@ export default function CPArtwork(_width, _height) {
                 } else {
                     paintingModes[curBrush.brushMode].mergeOntoMask(destMask, undoMask, curColor & 0xFF);
                 }
+
+                curSelection.restoreUnselected(destMask, undoMask, strokedRegion);
             } else {
                 let
                     destImage = curLayer.image,
@@ -863,6 +917,13 @@ export default function CPArtwork(_width, _height) {
                 if (lockAlpha) {
                     restoreImageAlpha(destImage, strokedRegion);
                 }
+
+                /*
+                 * Clip the stroke to the selection. This is idempotent across repeated merges during the stroke, since
+                 * every pixel in the strokedRegion has either been recomputed from the undoImage by the merge above,
+                 * or was never painted (so is still equal to the undoImage).
+                 */
+                curSelection.restoreUnselected(destImage, undoImage, strokedRegion);
             }
 
             strokedRegion.makeEmpty();
@@ -1289,17 +1350,27 @@ export default function CPArtwork(_width, _height) {
         }
     };
 
-    this.setSelection = function(rect) {
-        curSelection.set(rect);
+    /**
+     * Replace the selection with the given rectangle (without creating an undo entry).
+     *
+     * @param {CPRect} rect
+     */
+    this._setSelectionRect = function(rect) {
+        rect = rect.clone();
+
         // Ensure we never have fractional coordinates in our selections:
-        curSelection.roundNearest();
-        curSelection.clipTo(this.getBounds());
+        rect.roundNearest();
+        rect.clipTo(this.getBounds());
+        curSelection.setSelectionRect(rect);
     };
 
+    /**
+     * Clear the selection (without creating an undo entry).
+     */
     this.emptySelection = function() {
-        curSelection.makeEmpty();
+        curSelection.clearSelection();
     };
-	
+
 	/**
      * Flood fill the current layer using the current color at the given coordinates.
      *
@@ -1309,54 +1380,64 @@ export default function CPArtwork(_width, _height) {
 	this.floodFill = function(x, y) {
         let
             target = getActiveImage();
-        
+
         if (target) {
+            let
+                paintArea = this.getPaintBounds();
+
 	        prepareForLayerPaintUndo();
-	        paintUndoArea = this.getBounds();
-	
+	        paintUndoArea = paintArea.clone();
+
 	        target.floodFill(~~x, ~~y, curColor | 0xff000000);
-	
+
+            // The fill may have spread outside the selection, so revert that part
+            clipPaintToSelection(target, this.getBounds());
+
 	        addUndo(new CPUndoPaint());
-	        invalidateLayerPaint(curLayer, this.getBounds());
+	        invalidateLayerPaint(curLayer, paintArea);
         }
     };
 
     this.gradientFill = function(fromX, fromY, toX, toY, gradientPoints) {
         let
-            r = this.getSelectionAutoSelect(),
+            r = this.getPaintBounds(),
             target = getActiveImage();
 
         if (target) {
 	        prepareForLayerPaintUndo();
 	        paintUndoArea = r.clone();
-	
+
 	        target.gradient(r, fromX, fromY, toX, toY, gradientPoints, false);
-	
+
 	        if (this.getLayerLockAlpha() && target instanceof CPColorBmp) {
 		        restoreImageAlpha(target, r);
 	        }
-	
+
+            clipPaintToSelection(target, r);
+
 	        addUndo(new CPUndoPaint());
 	        invalidateLayerPaint(curLayer, r);
         }
     };
 
 	/**
-     * Replace the pixels in the selection rectangle with the specified color.
+     * Replace the pixels in the selection with the specified color.
      *
      * @param {int} color - ARGB color to fill with
      */
     this.fill = function(color) {
         let
-            r = this.getSelectionAutoSelect(),
+            r = this.getPaintBounds(),
             target = getActiveImage();
 
         if (target) {
 	        prepareForLayerPaintUndo();
 	        paintUndoArea = r.clone();
-	
+
 	        target.clearRect(r, color);
-	
+
+            clipPaintToSelection(target, r);
+
 	        addUndo(new CPUndoPaint());
 	        invalidateLayerPaint(curLayer, r);
         }
@@ -1376,7 +1457,7 @@ export default function CPArtwork(_width, _height) {
      */
     this.flip = function(horizontal) {
         let
-            rect = this.getSelection(),
+            rect = this.getSelectionRect(),
 
             flipWholeLayer = rect.isEmpty(),
 
@@ -1389,9 +1470,14 @@ export default function CPArtwork(_width, _height) {
         if (!transformImage && !transformMask) {
             return;
         }
-        
+
         if (flipWholeLayer) {
             rect = this.getBounds();
+        }
+
+        if (curSelection.isMask()) {
+            flipMaskSelection(horizontal, rect, transformImage, transformMask);
+            return;
         }
 
         paintUndoArea = rect.clone();
@@ -1411,6 +1497,63 @@ export default function CPArtwork(_width, _height) {
         invalidateLayer(curLayer, rect, transformImage, transformMask);
     };
 
+    /**
+     * Flip the pixels selected by a non-rectangular selection mask, along with the selection itself.
+     *
+     * The selected pixels are lifted out of the layer, mirrored within the selection's bounding rectangle, then
+     * composited back on top of what remains of the layer.
+     *
+     * @param {boolean} horizontal
+     * @param {CPRect} rect - Bounds of the selection
+     * @param {boolean} flipImage
+     * @param {boolean} flipMask
+     */
+    function flipMaskSelection(horizontal, rect, flipImage, flipMask) {
+        const
+            routine = horizontal ? "copyRegionHFlip" : "copyRegionVFlip",
+            selectionBefore = curSelection.clone(),
+            localRect = new CPRect(0, 0, rect.getWidth(), rect.getHeight());
+
+        paintUndoArea = rect.clone();
+
+        if (flipImage) {
+            prepareForLayerImageUndo();
+
+            let
+                source = undoImage.cloneRect(rect),
+                flipped = new CPColorBmp(rect.getWidth(), rect.getHeight());
+
+            curSelection.maskCroppedBitmap(source, rect);
+            flipped[routine](localRect, source);
+
+            curSelection.eraseSelected(curLayer.image, EMPTY_LAYER_COLOR);
+            CPBlend.normalFuseImageOntoImageAtPosition(curLayer.image, flipped, rect.left, rect.top, localRect);
+        }
+
+        if (flipMask) {
+            prepareForLayerMaskUndo();
+
+            let
+                source = undoMask.cloneRect(rect),
+                coverage = curSelection.getMaskCrop(rect),
+                flippedSource = new CPGreyBmp(rect.getWidth(), rect.getHeight(), 8),
+                flippedCoverage = new CPGreyBmp(rect.getWidth(), rect.getHeight(), 8);
+
+            flippedSource[routine](localRect, source);
+            flippedCoverage[routine](localRect, coverage);
+
+            curSelection.eraseSelected(curLayer.mask, EMPTY_MASK_COLOR);
+            curLayer.mask.blendBitmapRectWithCoverage(flippedSource, flippedCoverage, rect.left, rect.top, localRect);
+        }
+
+        curSelection.flip(horizontal, rect);
+
+        addUndo(new CPUndoWithSelectionChange(new CPUndoPaint(flipImage, flipMask), CPSelection.createDiff(selectionBefore, curSelection)));
+
+        invalidateLayer(curLayer, rect, flipImage, flipMask);
+        callListenersSelectionChange();
+    }
+
     this.hFlip = function() {
         this.flip(true);
     };
@@ -1421,15 +1564,17 @@ export default function CPArtwork(_width, _height) {
 
     this.monochromaticNoise = function() {
         let
-            r = this.getSelectionAutoSelect(),
+            r = this.getPaintBounds(),
 	        target = getActiveImage();
 
         if (target) {
 	        prepareForLayerPaintUndo();
 	        paintUndoArea = r.clone();
-	
+
 	        target.fillWithNoise(r);
-	
+
+            clipPaintToSelection(target, r);
+
 	        addUndo(new CPUndoPaint());
 	        invalidateLayerPaint(curLayer, r);
         }
@@ -1445,34 +1590,38 @@ export default function CPArtwork(_width, _height) {
     this.colorNoise = function() {
         if (this.isColorNoiseAllowed()) {
             let
-                r = this.getSelectionAutoSelect();
+                r = this.getPaintBounds();
 
             prepareForLayerPaintUndo();
             paintUndoArea = r.clone();
 
             curLayer.image.fillWithColorNoise(r);
 
+            clipPaintToSelection(curLayer.image, r);
+
             addUndo(new CPUndoPaint(true, false));
             invalidateLayer(curLayer, r, true, false);
         }
     };
-    
+
     this.invert = function() {
         let
-            r = this.getSelectionAutoSelect(),
+            r = this.getPaintBounds(),
             target = getActiveImage();
 
         if (target) {
 	        prepareForLayerPaintUndo();
 	        paintUndoArea = r.clone();
-	
+
 	        target.invert(r);
-	
+
+            clipPaintToSelection(target, r);
+
 	        addUndo(new CPUndoPaint());
 	        invalidateLayerPaint(curLayer, r);
         }
     };
-	
+
 	/**
      *
 	 * @param {int} radiusX
@@ -1481,31 +1630,138 @@ export default function CPArtwork(_width, _height) {
 	 */
 	this.boxBlur = function(radiusX, radiusY, iterations) {
         let
-            r = this.getSelectionAutoSelect(),
+            r = this.getPaintBounds(),
             target = getActiveImage();
 
         if (target) {
 	        prepareForLayerPaintUndo();
 	        paintUndoArea = r.clone();
-	
+
 	        for (let i = 0; i < iterations; i++) {
 		        target.boxBlur(r, radiusX, radiusY);
 	        }
-	
+
+            clipPaintToSelection(target, r);
+
 	        addUndo(new CPUndoPaint());
 	        invalidateLayerPaint(curLayer, r);
         }
     };
-    
-    this.rectangleSelection = function(r) {
+
+    /**
+     * Run the given function to modify the selection, then add an undo entry for the change (if anything changed).
+     *
+     * @param {function} modifier
+     */
+    function modifySelection(modifier) {
+        const
+            before = curSelection.clone();
+
+        modifier();
+
+        const
+            diff = CPSelection.createDiff(before, curSelection);
+
+        if (!CPSelection.diffIsEmpty(diff)) {
+            addUndo(new CPUndoSelectionChange(diff));
+        }
+
+        callListenersSelectionChange();
+    }
+
+    /**
+     * Perform an undoable rectangular selection action.
+     *
+     * In replace mode, selecting an empty rectangle clears the selection.
+     *
+     * @param {CPRect} r
+     * @param {int} [mode=SELECTION_MODE_REPLACE] - A SELECTION_MODE_* constant
+     * @param {number} [feather=0] - Radius in pixels to soften the edges of the rectangle by
+     */
+    this.rectangleSelection = function(r, mode = CPArtwork.SELECTION_MODE_REPLACE, feather = 0) {
+        r = r.clone();
+        r.roundNearest();
+        r.clipTo(this.getBounds());
+
+        modifySelection(() => curSelection.combineRect(r, mode, feather));
+    };
+
+    /**
+     * Perform an undoable freehand (lasso) selection action.
+     *
+     * In replace mode, a polygon with fewer than 3 points (e.g. a single click) clears the selection.
+     *
+     * @param {{x: number, y: number}[]} points - Vertices of the selection polygon in document coordinates
+     * @param {int} [mode=SELECTION_MODE_REPLACE] - A SELECTION_MODE_* constant
+     * @param {number} [feather=0] - Radius in pixels to soften the edges of the shape by
+     */
+    this.lassoSelection = function(points, mode = CPArtwork.SELECTION_MODE_REPLACE, feather = 0) {
+        modifySelection(() => {
+            if (points.length < 3) {
+                if (mode === CPArtwork.SELECTION_MODE_REPLACE) {
+                    curSelection.clearSelection();
+                }
+            } else {
+                curSelection.combinePolygon(points, mode, feather);
+            }
+        });
+    };
+
+    /**
+     * Perform an undoable magic wand selection, which selects pixels of a similar color to the clicked one.
+     *
+     * When editing a layer mask, the mask is sampled. Otherwise the current layer is sampled (or the merged image
+     * if sampleAllLayers is set, or the current layer is a group).
+     *
+     * @param {number} x
+     * @param {number} y
+     * @param {int} [mode=SELECTION_MODE_REPLACE] - A SELECTION_MODE_* constant
+     * @param {Object} [options]
+     * @param {int} [options.tolerance=32] - 0-255, maximum difference in each color channel from the clicked color
+     * @param {boolean} [options.contiguous=true] - Only select pixels connected to the clicked one
+     * @param {boolean} [options.sampleAllLayers=false] - Sample the merged image instead of the current layer
+     * @param {number} [options.feather=0] - Radius in pixels to soften the edges of the shape by
+     */
+    this.magicWandSelection = function(x, y, mode = CPArtwork.SELECTION_MODE_REPLACE, options = {}) {
+        const
+            {tolerance = 32, contiguous = true, sampleAllLayers = false, feather = 0} = options;
+
+        x = Math.floor(x);
+        y = Math.floor(y);
+
+        if (!this.isPointWithin(x, y)) {
+            return;
+        }
+
         let
-            newSelection = r.clone();
-        
-        newSelection.clipTo(this.getBounds());
+            sampleImage;
 
-        addUndo(new CPUndoRectangleSelection(this.getSelection(), newSelection));
+        if (maskEditingMode && curLayer.mask) {
+            sampleImage = curLayer.mask;
+        } else if (sampleAllLayers || !(curLayer instanceof CPImageLayer)) {
+            sampleImage = this.fusionLayers();
+        } else {
+            sampleImage = curLayer.image;
+        }
 
-        this.setSelection(newSelection);
+        let
+            {shape, bounds} = CPSelection.createColorRangeShape(sampleImage, x, y, tolerance, contiguous);
+
+        modifySelection(() => curSelection.combineShape(shape, bounds, mode, feather));
+    };
+
+    /**
+     * Undoably select the whole document.
+     */
+    this.selectAll = function() {
+        modifySelection(() => curSelection.selectAll());
+    };
+
+    /**
+     * Undoably clear the selection.
+     */
+    this.deselectAll = function() {
+        modifySelection(() => curSelection.clearSelection());
     };
 
     /**
@@ -1643,37 +1899,46 @@ export default function CPArtwork(_width, _height) {
     
     // Copy/Paste functions
     this.isCutSelectionAllowed = function() {
-        return !this.getSelection().isEmpty() && getActiveImage() !== null;
+        return curSelection.hasSelection() && getActiveImage() !== null;
     };
 
     this.isCopySelectionAllowed = this.isCutSelectionAllowed;
 
     this.cutSelection = function() {
         if (this.isCutSelectionAllowed()) {
-            addUndo(new CPActionCut(curLayer, maskEditingMode, this.getSelection()));
+            addUndo(new CPActionCut(curLayer, maskEditingMode));
         }
     };
 
+    /**
+     * Copy the selected pixels from the given image into a new clip.
+     *
+     * @param {(CPColorBmp|CPGreyBmp)} image
+     * @returns {CPClip}
+     */
+    function copySelectionFrom(image) {
+        let
+            rect = curSelection.getSelectionRect(),
+            bmp = image.cloneRect(rect);
+
+        curSelection.maskCroppedBitmap(bmp, rect);
+
+        return new CPClip(bmp, rect.left, rect.top);
+    }
+
     this.copySelection = function() {
         if (this.isCopySelectionAllowed()) {
-	        let
-		        selection = that.getSelection(),
-		        image = getActiveImage();
-	        
-            clipboard = new CPClip(image.cloneRect(selection), selection.left, selection.top);
+            clipboard = copySelectionFrom(getActiveImage());
         }
     };
 
     this.isCopySelectionMergedAllowed = function() {
-        return !this.getSelection().isEmpty()
+        return curSelection.hasSelection();
     };
 
     this.copySelectionMerged = function() {
         if (this.isCopySelectionMergedAllowed()) {
-            let
-                selection = that.getSelection();
-
-            clipboard = new CPClip(this.fusionLayers().cloneRect(selection), selection.left, selection.top);
+            clipboard = copySelectionFrom(this.fusionLayers());
         }
     };
 
@@ -1760,7 +2025,10 @@ export default function CPArtwork(_width, _height) {
 
         beginPaintingInteraction();
 
-        paintingModes[curBrush.brushMode].beginStroke();
+        paintingModes[curBrush.brushMode].beginStroke({
+            selection: curSelection,
+            undoImage: maskEditingMode ? undoMask : undoImage
+        });
 
         this.paintDab(x, y, pressure);
         
@@ -1802,7 +2070,8 @@ export default function CPArtwork(_width, _height) {
 
         paintingModes[curBrush.brushMode].endStroke();
 
-        paintUndoArea.clipTo(this.getBounds());
+        // Painting outside the selection was reverted, so it doesn't need saving for undo
+        paintUndoArea.clipTo(this.getPaintBounds());
 
         // Did we end up painting anything?
         if (!paintUndoArea.isEmpty()) {
@@ -2514,33 +2783,72 @@ export default function CPArtwork(_width, _height) {
         CPActionChangeLayerMaskLinked = generateLayerPropertyChangeAction("maskLinked", false);
     
     /**
-     * @param {CPRect} from
-     * @param {CPRect} to
-     *
-     * @constructor
+     * Records a change to the selection.
      */
-    function CPUndoRectangleSelection(from, to) {
-        from = from.clone();
-        to = to.clone();
+    class CPUndoSelectionChange extends CPUndo {
+        /**
+         * @param {CPSelectionDiff} diff
+         */
+        constructor(diff) {
+            super();
 
-        this.undo = function() {
-            that.setSelection(from);
-            // TODO this is just because CPCanvas doesn't know when to repaint the selection box
-            callListenersUpdateRegion(that.getBounds());
-        };
+            this.diff = diff;
+        }
 
-        this.redo = function() {
-            that.setSelection(to);
-            callListenersUpdateRegion(that.getBounds());
-        };
+        undo() {
+            curSelection.applyDiff(this.diff, false);
+            callListenersSelectionChange();
+        }
 
-        this.noChange = function() {
-            return from.equals(to);
-        };
+        redo() {
+            curSelection.applyDiff(this.diff, true);
+            callListenersSelectionChange();
+        }
+
+        noChange() {
+            return CPSelection.diffIsEmpty(this.diff);
+        }
+
+        getMemoryUsed(undone, param) {
+            return CPSelection.getDiffMemorySize(this.diff);
+        }
     }
-    
-    CPUndoRectangleSelection.prototype = Object.create(CPUndo.prototype);
-    CPUndoRectangleSelection.prototype.constructor = CPUndoRectangleSelection;
+
+    /**
+     * Wraps another undo to also change the selection on undo/redo.
+     */
+    class CPUndoWithSelectionChange extends CPUndo {
+        /**
+         * @param {CPUndo} inner
+         * @param {CPSelectionDiff} diff
+         */
+        constructor(inner, diff) {
+            super();
+
+            this.inner = inner;
+            this.diff = diff;
+        }
+
+        undo() {
+            this.inner.undo();
+            curSelection.applyDiff(this.diff, false);
+            callListenersSelectionChange();
+        }
+
+        redo() {
+            this.inner.redo();
+            curSelection.applyDiff(this.diff, true);
+            callListenersSelectionChange();
+        }
+
+        compact() {
+            this.inner.compact();
+        }
+
+        getMemoryUsed(undone, param) {
+            return this.inner.getMemoryUsed(undone, param) + CPSelection.getDiffMemorySize(this.diff);
+        }
+    }
 
     class CPActionTransformSelection extends CPUndo {
         
@@ -2555,9 +2863,27 @@ export default function CPArtwork(_width, _height) {
             this.layer = curLayer;
         
             /**
+             * The bounding rectangle of the selection we're transforming (empty if transforming the whole layer).
+             *
              * @type {CPRect}
              */
-            this.fromSelection = that.getSelection();
+            this.fromSelection = that.getSelectionRect();
+
+            /**
+             * The full selection we're transforming, for restoring upon undo.
+             *
+             * @type {CPSelectionState}
+             */
+            this.fromSelectionState = curSelection.saveState();
+
+            /**
+             * True if the selection is a mask (non-rectangular/soft-edged), so only the selected pixels should be
+             * lifted from the layer and moved.
+             *
+             * @type {boolean}
+             */
+            this.isMaskSelection = curSelection.isMask();
+
             this.fromMaskMode = maskEditingMode;
         
             this.movingWholeLayer = this.fromSelection.isEmpty();
@@ -2596,6 +2922,20 @@ export default function CPArtwork(_width, _height) {
              *
              * @property {Map} imageRect
              * @property {Map} maskRect
+             *
+             * When moving a non-rectangular (mask) selection, these are built alongside the full undos (and discarded
+             * with them in compact()). Otherwise they're null/undefined:
+             *
+             * @property {?CPColorBmp} imageErased - Full-size copy of imageUndo with the selected pixels erased
+             * @property {?CPColorBmp} imageSource - Crop of imageUndo to srcRect, with alpha multiplied by the selection
+             * @property {?CPGreyBmp} maskErased - Full-size copy of maskUndo with the selected pixels erased
+             * @property {?CPGreyBmp} maskSource - Crop of maskUndo to srcRect (unmodified)
+             * @property {?CPGreyBmp} maskCoverage - Crop of the selection mask to srcRect, used to blend maskSource
+             *
+             * Used only by CPActionAffineTransformSelection, built in buildFullUndo():
+             *
+             * @property {?HTMLCanvasElement} imageSourceCanvas - Copy of the source pixels to be transformed
+             * @property {?HTMLCanvasElement} maskSourceCanvas - Copy of the source mask pixels to be transformed
              */
         
             /**
@@ -2712,8 +3052,8 @@ export default function CPArtwork(_width, _height) {
 
             // Call this after we're done with restoreRegions, since it might be a part of that array.
             this.dstRect.makeEmpty();
-        
-            that.setSelection(this.fromSelection);
+
+            curSelection.restoreState(this.fromSelectionState);
             that.setActiveLayer(this.layer, this.fromMaskMode);
         
             /*
@@ -2724,32 +3064,101 @@ export default function CPArtwork(_width, _height) {
         }
 
         getMemoryUsed(undone, param) {
-            return this.movingLayers.map(function(layerInfo) {
-                let
-                    images = [layerInfo.imageUndo, layerInfo.maskUndo, layerInfo.imageRect, layerInfo.maskRect];
-            
-                return images.map(image => image ? image.getMemorySize() : 0).reduce(sum, 0);
-            }).reduce(sum, 0);
+            const
+                bitmapSize = bitmap => bitmap ? bitmap.getMemorySize() : 0,
+                mapSize = map => Array.from(map.values()).map(bitmapSize).reduce(sum, 0);
+
+            return this.movingLayers.map(layerInfo =>
+                [layerInfo.imageUndo, layerInfo.maskUndo, layerInfo.imageErased, layerInfo.imageSource,
+                    layerInfo.maskErased, layerInfo.maskSource, layerInfo.maskCoverage].map(bitmapSize).reduce(sum, 0)
+                + mapSize(layerInfo.imageRect) + mapSize(layerInfo.maskRect)
+            ).reduce(sum, 0) + CPSelection.getStateMemorySize(this.fromSelectionState);
         }
-	
+
+        /**
+         * Get a copy of the selection that we're transforming.
+         *
+         * @returns {CPSelection}
+         */
+        getFromSelection() {
+            let
+                result = new CPSelection(that.width, that.height);
+
+            result.restoreState(this.fromSelectionState);
+
+            return result;
+        }
+
 	    /**
-         * Called internally to reverse the effects of compact()
+         * Called internally to reverse the effects of compact(). The layers must be in their original
+         * (pre-transform) state when this is called.
          */
         buildFullUndo() {
             if (!this.hasFullUndo) {
-                this.movingLayers.forEach(function(layerInfo) {
+                let
+                    selection = this.isMaskSelection ? this.getFromSelection() : null;
+
+                this.movingLayers.forEach(layerInfo => {
                     if (layerInfo.moveImage) {
                         layerInfo.imageUndo = layerInfo.layer.image.clone();
                     }
                     if (layerInfo.moveMask) {
                         layerInfo.maskUndo = layerInfo.layer.mask.clone();
                     }
-                
+
+                    /*
+                     * For mask selections, we only move the selected pixels and leave the unselected ones behind.
+                     * Prepare a copy of the layer with the selected pixels erased, and a copy of just the selected
+                     * pixels to move.
+                     */
+                    if (selection && !this.srcRect.isEmpty()) {
+                        if (layerInfo.moveImage) {
+                            layerInfo.imageErased = layerInfo.imageUndo.clone();
+                            selection.eraseSelected(layerInfo.imageErased, EMPTY_LAYER_COLOR);
+
+                            layerInfo.imageSource = layerInfo.imageUndo.cloneRect(this.srcRect);
+                            selection.maskCroppedBitmap(layerInfo.imageSource, this.srcRect);
+                        }
+                        if (layerInfo.moveMask) {
+                            layerInfo.maskErased = layerInfo.maskUndo.clone();
+                            selection.eraseSelected(layerInfo.maskErased, EMPTY_MASK_COLOR);
+
+                            layerInfo.maskSource = layerInfo.maskUndo.cloneRect(this.srcRect);
+                            layerInfo.maskCoverage = selection.getMaskCrop(this.srcRect);
+                        }
+                    }
+
                     layerInfo.imageRect.clear();
                     layerInfo.maskRect.clear();
                 });
-            
+
                 this.hasFullUndo = true;
+            }
+        }
+
+        /**
+         * Erase the pixels of the source area that we're moving out of (within the given rect).
+         *
+         * Requires a full undo to be available.
+         *
+         * @param {LayerMoveInfo} layerInfo
+         * @param {CPRect} rect
+         */
+        eraseSource(layerInfo, rect) {
+            if (layerInfo.moveImage) {
+                if (layerInfo.imageErased) {
+                    layerInfo.layer.image.copyBitmapRect(layerInfo.imageErased, rect.left, rect.top, rect);
+                } else {
+                    layerInfo.layer.image.clearRect(rect, EMPTY_LAYER_COLOR);
+                }
+            }
+
+            if (layerInfo.moveMask) {
+                if (layerInfo.maskErased) {
+                    layerInfo.layer.mask.copyBitmapRect(layerInfo.maskErased, rect.left, rect.top, rect);
+                } else {
+                    layerInfo.layer.mask.clearRect(rect, this.movingWholeLayer ? 0xFF : EMPTY_MASK_COLOR);
+                }
             }
         }
     
@@ -2789,6 +3198,13 @@ export default function CPArtwork(_width, _height) {
                     // Discard the full-size undos
                     layerInfo.imageUndo = null;
                     layerInfo.maskUndo = null;
+
+                    // These can be rebuilt from the undos later if needed
+                    layerInfo.imageErased = null;
+                    layerInfo.imageSource = null;
+                    layerInfo.maskErased = null;
+                    layerInfo.maskSource = null;
+                    layerInfo.maskCoverage = null;
                 });
             
                 this.hasFullUndo = false;
@@ -2836,19 +3252,32 @@ export default function CPArtwork(_width, _height) {
                         let
                             canvas = createCanvas(this.srcRect.getWidth(), this.srcRect.getHeight()),
                             context = canvas.getContext("2d");
-            
-                        context.putImageData(layerInfo.layer.image.getImageData(), -this.srcRect.left, -this.srcRect.top, this.srcRect.left, this.srcRect.top, this.srcRect.getWidth(), this.srcRect.getHeight());
-            
+
+                        if (layerInfo.imageSource) {
+                            // Just the selected pixels
+                            context.putImageData(layerInfo.imageSource.getImageData(), 0, 0);
+                        } else {
+                            context.putImageData(layerInfo.layer.image.getImageData(), -this.srcRect.left, -this.srcRect.top, this.srcRect.left, this.srcRect.top, this.srcRect.getWidth(), this.srcRect.getHeight());
+                        }
+
                         layerInfo.imageSourceCanvas = canvas;
                     }
-            
+
                     if (layerInfo.moveMask) {
                         let
                             canvas = createCanvas(this.srcRect.getWidth(), this.srcRect.getHeight()),
-                            context = canvas.getContext("2d");
-                
-                        context.putImageData(layerInfo.layer.mask.getImageData(this.srcRect.left, this.srcRect.top, this.srcRect.getWidth(), this.srcRect.getHeight()), 0, 0);
-                
+                            context = canvas.getContext("2d"),
+                            imageData = layerInfo.layer.mask.getImageData(this.srcRect.left, this.srcRect.top, this.srcRect.getWidth(), this.srcRect.getHeight());
+
+                        if (layerInfo.maskCoverage) {
+                            // Use the selection as the alpha channel, so only the selected part is moved
+                            for (let i = 0, j = CPColorBmp.ALPHA_BYTE_OFFSET; i < layerInfo.maskCoverage.data.length; i++, j += CPColorBmp.BYTES_PER_PIXEL) {
+                                imageData.data[j] = layerInfo.maskCoverage.data[i];
+                            }
+                        }
+
+                        context.putImageData(imageData, 0, 0);
+
                         layerInfo.maskSourceCanvas = canvas;
                     }
                 });
@@ -2909,19 +3338,7 @@ export default function CPArtwork(_width, _height) {
                 
             this.movingLayers.forEach(layerInfo => {
                 // Erase the source area that won't be replaced by the canvas dest area
-                eraseRects.forEach(rect => {
-                    if (layerInfo.moveImage) {
-                        layerInfo.layer.image.clearRect(rect, EMPTY_LAYER_COLOR);
-                    }
-        
-                    if (layerInfo.moveMask) {
-                        if (this.movingWholeLayer) {
-                            layerInfo.layer.mask.clearRect(rect, 0xFF);
-                        } else {
-                            layerInfo.layer.mask.clearRect(rect, EMPTY_MASK_COLOR);
-                        }
-                    }
-                });
+                eraseRects.forEach(rect => this.eraseSource(layerInfo, rect));
                 
                 if (!this.dstRect.isEmpty()) {
 	                if (layerInfo.moveImage) {
@@ -2937,7 +3354,13 @@ export default function CPArtwork(_width, _height) {
 		                });
 		
 		                // Erase the portion of the source region that we're going to compose onto
-		                this.composeCanvasContext.clearRect(srcComposeRect.left, srcComposeRect.top, srcComposeRect.getWidth(), srcComposeRect.getHeight());
+		                if (layerInfo.imageErased) {
+		                    if (!srcComposeRect.isEmpty()) {
+		                        this.composeCanvasContext.putImageData(layerInfo.imageErased.getImageData(), 0, 0, srcComposeRect.left, srcComposeRect.top, srcComposeRect.getWidth(), srcComposeRect.getHeight());
+		                    }
+		                } else {
+		                    this.composeCanvasContext.clearRect(srcComposeRect.left, srcComposeRect.top, srcComposeRect.getWidth(), srcComposeRect.getHeight());
+		                }
 		
 		                this.composeCanvasContext.save();
 		
@@ -2964,13 +3387,22 @@ export default function CPArtwork(_width, _height) {
 			                this.composeCanvasContext.putImageData(layerInfo.layer.mask.getImageData(rect.left, rect.top, rect.getWidth(), rect.getHeight()), rect.left, rect.top);
 		                });
 		
-		                if (this.movingWholeLayer) {
-			                this.composeCanvasContext.fillStyle = '#FFF';
+		                if (layerInfo.maskErased) {
+		                    if (!srcComposeRect.isEmpty()) {
+		                        this.composeCanvasContext.putImageData(
+		                            layerInfo.maskErased.getImageData(srcComposeRect.left, srcComposeRect.top, srcComposeRect.getWidth(), srcComposeRect.getHeight()),
+		                            srcComposeRect.left, srcComposeRect.top
+		                        );
+		                    }
 		                } else {
-			                this.composeCanvasContext.fillStyle = '#000';
+		                    if (this.movingWholeLayer) {
+		                        this.composeCanvasContext.fillStyle = '#FFF';
+		                    } else {
+		                        this.composeCanvasContext.fillStyle = '#000';
+		                    }
+
+		                    this.composeCanvasContext.fillRect(srcComposeRect.left, srcComposeRect.top, srcComposeRect.getWidth(), srcComposeRect.getHeight());
 		                }
-		
-		                this.composeCanvasContext.fillRect(srcComposeRect.left, srcComposeRect.top, srcComposeRect.getWidth(), srcComposeRect.getHeight());
 		
 		                this.composeCanvasContext.save();
 		
@@ -3011,8 +3443,17 @@ export default function CPArtwork(_width, _height) {
     
             invalidateLayer(this.movingLayers.map(layerInfo => layerInfo.layer), invalidateRect, true, true);
 
-            // Transform the selection rect to enclose the transformed selection
-            if (!this.fromSelection.isEmpty()) {
+            if (this.isMaskSelection) {
+                // Transform the selection mask along with the pixels
+                let
+                    toSelection = this.getFromSelection();
+
+                toSelection.transform(this.affineTransform, this.interpolation == "smooth");
+
+                curSelection.setTo(toSelection);
+                callListenersSelectionChange();
+            } else if (!this.fromSelection.isEmpty()) {
+                // Transform the selection rect to enclose the transformed selection
                 let
                     toSelectionPoints = this.fromSelection.toPoints(),
                     toSelectionRect;
@@ -3022,7 +3463,7 @@ export default function CPArtwork(_width, _height) {
                 toSelectionRect = CPRect.createBoundingBox(toSelectionPoints);
                 toSelectionRect.roundNearest();
 
-                that.setSelection(toSelectionRect);
+                that._setSelectionRect(toSelectionRect);
                 callListenersSelectionChange();
             }
 
@@ -3183,12 +3624,7 @@ export default function CPArtwork(_width, _height) {
             
             this.movingLayers.forEach(layerInfo => {
                 if (eraseRegion) {
-                    if (layerInfo.moveImage) {
-                        layerInfo.layer.image.clearRect(eraseRegion, EMPTY_LAYER_COLOR);
-                    }
-                    if (layerInfo.moveMask) {
-                        layerInfo.layer.mask.clearRect(eraseRegion, this.movingWholeLayer ? 0xFF : EMPTY_MASK_COLOR);
-                    }
+                    this.eraseSource(layerInfo, eraseRegion);
                 }
                 
                 restoreFromUndoAreas.forEach(function (restore) {
@@ -3205,10 +3641,19 @@ export default function CPArtwork(_width, _height) {
                  * dest rectangles overlap, which it doesn't.
                  */
                 if (layerInfo.moveImage) {
-                    CPBlend.normalFuseImageOntoImageAtPosition(layerInfo.layer.image, layerInfo.imageUndo, destRectUnclipped.left, destRectUnclipped.top, this.srcRect);
+                    if (layerInfo.imageSource) {
+                        // Only move the selected pixels
+                        CPBlend.normalFuseImageOntoImageAtPosition(layerInfo.layer.image, layerInfo.imageSource, destRectUnclipped.left, destRectUnclipped.top, layerInfo.imageSource.getBounds());
+                    } else if (!this.isMaskSelection) {
+                        CPBlend.normalFuseImageOntoImageAtPosition(layerInfo.layer.image, layerInfo.imageUndo, destRectUnclipped.left, destRectUnclipped.top, this.srcRect);
+                    }
                 }
                 if (layerInfo.moveMask) {
-                    layerInfo.layer.mask.copyBitmapRect(layerInfo.maskUndo, destRectUnclipped.left, destRectUnclipped.top, this.srcRect);
+                    if (layerInfo.maskSource) {
+                        layerInfo.layer.mask.blendBitmapRectWithCoverage(layerInfo.maskSource, layerInfo.maskCoverage, destRectUnclipped.left, destRectUnclipped.top, layerInfo.maskSource.getBounds());
+                    } else if (!this.isMaskSelection) {
+                        layerInfo.layer.mask.copyBitmapRect(layerInfo.maskUndo, destRectUnclipped.left, destRectUnclipped.top, this.srcRect);
+                    }
                 }
             });
 
@@ -3218,9 +3663,10 @@ export default function CPArtwork(_width, _height) {
 
             if (!this.fromSelection.isEmpty()) {
                 let
-                    toSelection = this.fromSelection.clone();
+                    toSelection = this.getFromSelection();
+
                 toSelection.translate(this.offsetX, this.offsetY);
-                that.setSelection(toSelection);
+                curSelection.setTo(toSelection);
                 callListenersSelectionChange();
             }
         };
@@ -3244,43 +3690,48 @@ export default function CPArtwork(_width, _height) {
     }
 
     /**
-     * Cut the selected rectangle from the layer
+     * Cut the selected pixels from the layer
      * 
      * @param {CPImageLayer} layer - Layer to cut from
      * @param {boolean} cutFromMask - True to cut from the mask of the layer, false to cut from the image
-     * @param {CPRect} selection - The cut rectangle co-ordinates
      */
-    function CPActionCut(layer, cutFromMask, selection) {
+    function CPActionCut(layer, cutFromMask) {
         const
             fromImage = cutFromMask ? layer.mask : layer.image,
+            selectionState = curSelection.saveState(),
+            selection = curSelection.getSelectionRect(),
+            // A copy of the original pixels (before the cut) of the selection's bounding rectangle
             cutData = fromImage.cloneRect(selection);
-
-        selection = selection.clone();
 
         this.undo = function() {
             fromImage.copyBitmapRect(cutData, selection.left, selection.top, cutData.getBounds());
 
             that.setActiveLayer(layer, cutFromMask);
-            that.setSelection(selection);
+            curSelection.restoreState(selectionState);
             invalidateLayer(layer, selection, !cutFromMask, cutFromMask);
+            callListenersSelectionChange();
         };
 
         this.redo = function() {
-            if (cutFromMask) {
-                fromImage.clearRect(selection, EMPTY_MASK_COLOR);
-            } else {
-                fromImage.clearRect(selection, EMPTY_LAYER_COLOR);
-            }
+            // Make sure we're using the original selection to perform the cut
+            curSelection.restoreState(selectionState);
 
-            clipboard = new CPClip(cutData, selection.left, selection.top);
+            let
+                clipData = cutData.clone();
+
+            curSelection.maskCroppedBitmap(clipData, selection);
+            curSelection.eraseSelected(fromImage, cutFromMask ? EMPTY_MASK_COLOR : EMPTY_LAYER_COLOR);
+
+            clipboard = new CPClip(clipData, selection.left, selection.top);
 
             that.setActiveLayer(layer, cutFromMask);
             that.emptySelection();
             invalidateLayer(layer, selection, !cutFromMask, cutFromMask);
+            callListenersSelectionChange();
         };
 
         this.getMemoryUsed = function(undone, param) {
-            return cutData == param ? 0 : cutData.getMemorySize();
+            return (cutData == param ? 0 : cutData.getMemorySize()) + CPSelection.getStateMemorySize(selectionState);
         };
 
         this.redo();
@@ -3296,7 +3747,7 @@ export default function CPArtwork(_width, _height) {
      */
     function CPActionPaste(clip) {
         const
-            oldSelection = that.getSelection(),
+            oldSelection = curSelection.saveState(),
             oldMask = maskEditingMode,
             newLayer = new CPImageLayer(that.width, that.height, that.getDefaultLayerName(false)),
             oldLayer = curLayer,
@@ -3305,7 +3756,8 @@ export default function CPArtwork(_width, _height) {
         this.undo = function() {
             parentGroup.removeLayer(newLayer);
 
-            that.setSelection(oldSelection);
+            curSelection.restoreState(oldSelection);
+            callListenersSelectionChange();
 
             artworkStructureChanged();
             that.setActiveLayer(oldLayer, oldMask);
@@ -3383,3 +3835,8 @@ CPArtwork.prototype.isPointWithin = function(x, y) {
 
 CPArtwork.EDITING_MODE_IMAGE = 0;
 CPArtwork.EDITING_MODE_MASK = 1;
+
+CPArtwork.SELECTION_MODE_REPLACE = CPSelection.MODE_REPLACE;
+CPArtwork.SELECTION_MODE_ADD = CPSelection.MODE_ADD;
+CPArtwork.SELECTION_MODE_SUBTRACT = CPSelection.MODE_SUBTRACT;
+CPArtwork.SELECTION_MODE_INTERSECT = CPSelection.MODE_INTERSECT;
