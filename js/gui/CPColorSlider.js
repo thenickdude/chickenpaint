@@ -85,6 +85,9 @@ export default class CPColorSlider {
 
         canvas.addEventListener("pointerdown", e => this._startDrag(e));
 
+        // Right-clicking would open the context menu, which swallows the pointerup and leaves us stuck dragging
+        canvas.addEventListener("contextmenu", e => e.preventDefault());
+
         canvas.width = WIDTH;
         canvas.height = HEIGHT;
 
@@ -97,7 +100,7 @@ export default class CPColorSlider {
         this._canvasContext.getImageData(0, 0, 1, 1);
 
         this._handleEndDrag = this._endDrag.bind(this);
-        this._handleMousePickColor = this._mousePickColor.bind(this);
+        this._handleDragMove = this._dragMove.bind(this);
 
         makeSliderBitmap(this._imageData);
 
@@ -136,22 +139,50 @@ export default class CPColorSlider {
         }
     }
 
+    _dragMove(e) {
+        /* If the button was released outside the browser window, we may never receive a pointerup event, so
+         * detect the released button here instead (the same way CPCanvas does).
+         */
+        if (e.buttons === 0) {
+            this._endDrag(e);
+        } else {
+            this._mousePickColor(e);
+        }
+    }
+
     _endDrag(e) {
-        this._canvas.releasePointerCapture(e.pointerId);
+        if (!this._capturedMouse) {
+            return;
+        }
+
         this._capturedMouse = false;
+
         this._canvas.removeEventListener("pointerup", this._handleEndDrag);
-        this._canvas.removeEventListener("pointermove", this._handleMousePickColor);
+        this._canvas.removeEventListener("pointercancel", this._handleEndDrag);
+        this._canvas.removeEventListener("lostpointercapture", this._handleEndDrag);
+        this._canvas.removeEventListener("pointermove", this._handleDragMove);
+
+        if (this._canvas.hasPointerCapture(e.pointerId)) {
+            this._canvas.releasePointerCapture(e.pointerId);
+        }
     }
 
     _startDrag(e) {
+        if (e.button !== 0) {
+            // Only the primary button (or a touch/pen contact) picks colors
+            return;
+        }
+
         if (!this._capturedMouse) {
             this._capturedMouse = true;
             this._canvas.setPointerCapture(e.pointerId);
             this._canvas.addEventListener("pointerup", this._handleEndDrag);
-            this._canvas.addEventListener("pointermove", this._handleMousePickColor);
+            this._canvas.addEventListener("pointercancel", this._handleEndDrag);
+            this._canvas.addEventListener("lostpointercapture", this._handleEndDrag);
+            this._canvas.addEventListener("pointermove", this._handleDragMove);
         }
 
-        this._handleMousePickColor(e);
+        this._mousePickColor(e);
     }
 
     getElement() {

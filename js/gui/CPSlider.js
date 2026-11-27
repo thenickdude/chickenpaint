@@ -196,9 +196,26 @@ export default function CPSlider(minValue, maxValue, centerMode, expMode) {
             }
 
             if (dragMode === DRAG_MODE_IDLE) {
-                canvas.releasePointerCapture(e.pointerId);
-                canvas.removeEventListener("pointermove", pointerDragged);
+                endDrag(e);
             }
+        }
+    }
+
+    function endDrag(e) {
+        dragMode = DRAG_MODE_IDLE;
+        canvas.removeEventListener("pointermove", pointerDragged);
+
+        if (canvas.hasPointerCapture(e.pointerId)) {
+            canvas.releasePointerCapture(e.pointerId);
+        }
+    }
+
+    /* If the button is released outside the browser window we may never receive a pointerup, but we do get
+     * lostpointercapture, so end the drag there.
+     */
+    function lostPointerCapture(e) {
+        if (dragMode !== DRAG_MODE_IDLE) {
+            endDrag(e);
         }
     }
     
@@ -266,6 +283,8 @@ export default function CPSlider(minValue, maxValue, centerMode, expMode) {
     });
 
     canvas.addEventListener("pointerup", pointerUp);
+    canvas.addEventListener("lostpointercapture", lostPointerCapture);
+    canvas.addEventListener("pointercancel", lostPointerCapture);
 
     canvas.addEventListener("contextmenu", function(e) {
         e.preventDefault();
