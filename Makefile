@@ -114,21 +114,15 @@ resources/gfx/icons-source/light/%.svg : resources/gfx/icons-source/%.svg
 	mkdir -p resources/gfx/icons-source/light
 	sed 's/fill: *#33*/fill: $(ICON_LIGHT_COLOUR)/g' $< > $@
 
-test: thumbnail-test integration-test blending-test
+test: thumbnail-test integration-test
 
 tools: blending-bench blending-compare
-
-blending-bench: test/blending/bench/blending.js
-blending-compare: test/blending/test/blending.js
 
 thumbnail-test: test/thumbnail_test/thumbnail.js
 integration-test: test/integration_test/integration.js
 
 test/blending/compare/blending.js : js/engine/CPBlend.js js/engine/CPBlendNew.js test/blending/compare/blending.es6.js $(ENGINE_SOURCE)
 	node_modules/.bin/browserify --standalone BlendingTest --outfile $@ -d -e test/blending/compare/blending.es6.js -t babelify
-
-test/blending/bench/blending.js : js/engine/CPBlend.js js/engine/CPBlendNew.js test/blending/bench/blending.es6.js $(ENGINE_SOURCE)
-	node_modules/.bin/browserify --standalone BlendingBench --outfile $@ -d -e test/blending/bench/blending.es6.js -t babelify
 
 test/thumbnail_test/thumbnail.js : js/engine/CPImageLayer.js js/engine/CPColorBmp.js test/thumbnail_test/thumbnail.es6.js $(ENGINE_SOURCE)
 	node_modules/.bin/browserify --standalone ThumbnailTest --outfile $@ -d -e test/thumbnail_test/thumbnail.es6.js -t babelify

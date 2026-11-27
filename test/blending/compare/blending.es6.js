@@ -32,7 +32,7 @@ import CPArtwork from "../../../js/engine/CPArtwork.js";
 import CPImageLayer from "../../../js/engine/CPImageLayer.js";
 
 import CPBlend from "../../../js/engine/CPBlend.js";
-import CPBlend2 from "../../../js/engine/CPBlend2.js";
+import CPBlendNew from "../../../js/engine/CPBlendNew.js";
 
 import FileSaver from "file-saver";
 
@@ -264,7 +264,7 @@ export default function BlendingTest() {
 			funcName = blendingMode + "OntoTransparentFusionWithTransparentLayer",
 
 			func1 = CPBlend[funcName],
-			func2 = CPBlend2[funcName],
+			func2 = CPBlendNew[funcName],
 
 			testRect = lightMixLayer.image.getBounds(),
 

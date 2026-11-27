@@ -15,13 +15,13 @@ import CPBlend from "../../js/engine/CPBlend.js";
 import {binaryStringToByteArray} from "../../js/engine/CPResourceSaver.js";
 import {save as chiSave, load as chiLoad} from "../../js/engine/CPChibiFile.js";
 
-import {MersenneTwister19937, Random, integer as randomInteger} from "random-js";
+import {MersenneTwister19937, browserCrypto, int32 as randomInt32, real as randomReal, bool as randomBool, integer as randomInteger} from "random-js";
 import $ from "jquery";
 import FileSaver from "file-saver";
 
 let
     pageURL = new URL(window.location),
-    randomSeed = pageURL.searchParams.get("seed") ? (parseInt(pageURL.searchParams.get("seed"), 10) | 0) : Random.int32(Random.engines.browserCrypto),
+    randomSeed = pageURL.searchParams.get("seed") ? (parseInt(pageURL.searchParams.get("seed"), 10) | 0) : randomInt32(browserCrypto),
     randomEngine = MersenneTwister19937.seed(randomSeed);
 
 console.log("Using random seed " + randomSeed);
@@ -288,8 +288,8 @@ class RandomTest extends Test {
 					switch (action) {
 						case "CPFloodFill":
 							let
-								x = Random.real(-50, artwork.width + 50)(randomEngine),
-								y = Random.real(-50, artwork.height + 50)(randomEngine);
+								x = randomReal(-50, artwork.width + 50)(randomEngine),
+								y = randomReal(-50, artwork.height + 50)(randomEngine);
 							
 							return new Step(null, {task: "floodFill", x, y});
 						
@@ -310,9 +310,9 @@ class RandomTest extends Test {
 					let
 						points = [],
 						numPoints = randInt(20) + 1,
-                        x = Random.real(-50, artwork.width + 50)(randomEngine),
-                        y = Random.real(-50, artwork.height + 50)(randomEngine),
-                        dist = Random.real(-0.1, 0.1);
+                        x = randomReal(-50, artwork.width + 50)(randomEngine),
+                        y = randomReal(-50, artwork.height + 50)(randomEngine),
+                        dist = randomReal(-0.1, 0.1);
 					
 					for (let i = 0; i < numPoints; i++) {
 						points.push({
@@ -339,7 +339,7 @@ class RandomTest extends Test {
 				function () {
 					switch (pick(["setColor", "setBrushSize"])) {
 						case "setColor":
-							return new Step(null, {task: "setColor", color: Random.int32(randomEngine)});
+							return new Step(null, {task: "setColor", color: randomInt32(randomEngine)});
 						
 						case "setBrushSize":
 							return new Step(null, {task: "setBrushSize", size: randInt(100) + 1});
@@ -351,10 +351,10 @@ class RandomTest extends Test {
 				}),
 				function () {
 					const
-                        x = Random.real(-50, artwork.width + 50)(randomEngine),
-                        y = Random.real(-50, artwork.height + 50)(randomEngine),
-						width = Random.real(0, artwork.width * 1.1)(randomEngine),
-                        height = Random.real(0, artwork.height * 1.1)(randomEngine);
+                        x = randomReal(-50, artwork.width + 50)(randomEngine),
+                        y = randomReal(-50, artwork.height + 50)(randomEngine),
+						width = randomReal(0, artwork.width * 1.1)(randomEngine),
+                        height = randomReal(0, artwork.height * 1.1)(randomEngine);
 					
 					return new Step(null, {
 						task: "setSelection",
@@ -368,11 +368,11 @@ class RandomTest extends Test {
 					const
 						selectionCenter = new CPPolygon(artwork.getPaintBounds().toPoints()).getCenter(),
 						transform = new CPTransform(),
-						hScale = Random.real(0.05, 3)(randomEngine),
-						vScale = Random.real(0.05, 3)(randomEngine);
+						hScale = randomReal(0.05, 3)(randomEngine),
+						vScale = randomReal(0.05, 3)(randomEngine);
 					
-					transform.translate(Random.real(-150, 150)(randomEngine), Random.real(-150, 150)(randomEngine));
-					transform.rotateAroundPoint(Random.real(-2 * Math.PI, 2 * Math.PI)(randomEngine), selectionCenter.x, selectionCenter.y);
+					transform.translate(randomReal(-150, 150)(randomEngine), randomReal(-150, 150)(randomEngine));
+					transform.rotateAroundPoint(randomReal(-2 * Math.PI, 2 * Math.PI)(randomEngine), selectionCenter.x, selectionCenter.y);
 					transform.scale(hScale, vScale);
 					
 					return new Step(null, {task: "affineTransform", transform: transform.m});
@@ -383,7 +383,7 @@ class RandomTest extends Test {
 
 					switch (action) {
 						case "CPSetLayerLockAlpha":
-							return new Step({action: action, lock: Random.bool(randomEngine)}, {});
+							return new Step({action: action, lock: randomBool()(randomEngine)}, {});
 
 						case "CPSetLayerAlpha":
 							let
