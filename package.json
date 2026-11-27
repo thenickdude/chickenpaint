@@ -30,7 +30,7 @@
   },
   "scripts": {
     "start": "serve",
-    "test": "babel-node node_modules/.bin/_mocha -- test/*.js",
+    "test": "babel-node node_modules/mocha/bin/_mocha test/*.js",
     "prepare": "make all min"
   },
   "type": "module",
