@@ -263,10 +263,10 @@ function CPSelectionPanel(controller) {
     sampleAllCheckbox.addEventListener("change", () => controller.setSelectionOptions({sampleAllLayers: sampleAllCheckbox.checked}));
 
     lassoHint.className = "chickenpaint-selection-panel-hint small text-muted";
-    lassoHint.textContent = _("Drag to draw freehand, or click to place corners for straight edges. Click the starting point, double-click or press Enter to finish. Backspace removes the last point, Esc cancels.");
+    lassoHint.textContent = _("Drag to draw freehand, or click to place corners for straight edges. Double-click or press Enter to finish. Backspace removes the last point.");
 
     hint.className = "chickenpaint-selection-panel-hint small text-muted";
-    hint.textContent = _("Hold Shift to add to the selection, Alt (Option) to subtract from it, or both to intersect.");
+    hint.textContent = _("Hold Shift to add to the selection, Alt (Option) to subtract from it.");
 
     wandOptions.className = "chickenpaint-selection-panel-wand";
     wandOptions.appendChild(toleranceSlider.getElement());
