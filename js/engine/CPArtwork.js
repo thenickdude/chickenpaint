@@ -3383,8 +3383,13 @@ export default function CPArtwork(_width, _height) {
 	                }
 	
 	                if (layerInfo.moveMask) {
+		                /*
+		                 * Start from the undo data, not the current mask, since the current mask still holds the result of
+		                 * the previous redo(), and any partially-transparent edges of the transformed fragment would
+		                 * accumulate on top of that.
+		                 */
 		                composeOntoRects.forEach(rect => {
-			                this.composeCanvasContext.putImageData(layerInfo.layer.mask.getImageData(rect.left, rect.top, rect.getWidth(), rect.getHeight()), rect.left, rect.top);
+			                this.composeCanvasContext.putImageData(layerInfo.maskUndo.getImageData(rect.left, rect.top, rect.getWidth(), rect.getHeight()), rect.left, rect.top);
 		                });
 		
 		                if (layerInfo.maskErased) {
