@@ -46,10 +46,6 @@ export default function CPTabletDialog(parent) {
                                 </h5>
                                 <div class="chickenpaint-supported-browsers">
                                     <div class="chickenpaint-supported-browser">
-                                        <span class="fab fa-internet-explorer"></span>
-                                        IE 10, 11
-                                    </div>
-                                    <div class="chickenpaint-supported-browser">
                                         <span class="fab fa-firefox"></span>
                                         Firefox (32-bit only)
                                     </div>
@@ -85,10 +81,6 @@ export default function CPTabletDialog(parent) {
                                 </h5>
                                 <div class="chickenpaint-supported-browsers">
                                     <div class="chickenpaint-supported-browser">
-                                        <span class="fab fa-internet-explorer"></span>
-                                        IE (Windows 8)
-                                    </div>
-                                        <div class="chickenpaint-supported-browser">
                                         <span class="fab fa-edge"></span>
                                         Edge (Windows 10)
                                     </div>

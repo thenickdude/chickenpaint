@@ -56,7 +56,7 @@ import CPSendDialog from "./gui/CPSendDialog.js";
 
 import {
     isCanvasInterpolationSupported, isEventSupported, isCanvasSupported, isFlexboxSupported,
-    isDocumentEventSupported
+    isDocumentEventSupported, isMathImulSupported
 } from "./util/CPPolyfill.js";
 import CPColor from "./util/CPColor.js";
 import CPWacomTablet from "./util/CPWacomTablet.js";
@@ -74,7 +74,7 @@ require("pepjs"); // Needs to use require() instead of import so we can run code
 
 function checkBrowserSupport() {
     let
-        supportsAPIs = isCanvasSupported() && "Uint8Array" in window;
+        supportsAPIs = isCanvasSupported() && "Uint8Array" in window && isMathImulSupported();
 
     if (!supportsAPIs) {
         throw new ChickenPaint.UnsupportedBrowserException();
