@@ -22,8 +22,17 @@
 
 "use strict";
 
+/*
+ * Usage:
+ *   node codegenerator/BlendGenerator.js > js/engine/CPBlend.js
+ *
+ * Every kernel is post-processed by makeInt32Kernel() so that V8 can compile it with fewer speculation checks. Blend
+ * operations which set resultsInByteRange (every value they store is provably an integer 0-255) also get plain
+ * Uint8Array views of the bitmaps, so that stores don't need clamping.
+ */
+
 let
-	destColor = false, destAlpha = false, softLightLUTSquare, softLightLUTSquareRoot, intDiv; // Dummies to silence IDE warnings
+	destColor = false, destAlpha = false, softLightLUTSquare, softLightLUTSquareRoot, intDiv, int32Div, int32Mul; // Dummies to silence IDE warnings
 
 const
 	CPRect = function() {}, // Dummy to silence IDE warnings
@@ -41,6 +50,30 @@ const
 		 */
 		"intDiv": function(a, b) {
 			return `(${parenthesizeExpression(a)} / ${parenthesizeExpression(b)} | 0)`;
+		},
+
+		/**
+		 * Like intDiv, but the numerator is also truncated to int32 first. This lets V8 compile the numerator's
+		 * arithmetic without overflow checks. Only use when the numerator is known to be an integer within int32 range.
+		 *
+		 * @param {string} a - An expression which evaluates to an int32
+		 * @param {string} b - An expression which evaluates to an int
+		 * @returns {string}
+		 */
+		"int32Div": function(a, b) {
+			return `(((${a}) | 0) / ${parenthesizeExpression(b)} | 0)`;
+		},
+
+		/**
+		 * Multiply two int32s with Math.imul, so V8 doesn't need overflow or minus-zero checks. Only use when the
+		 * true product is known to fit in an int32.
+		 *
+		 * @param {string} a - An expression which evaluates to an int32
+		 * @param {string} b - An expression which evaluates to an int32
+		 * @returns {string}
+		 */
+		"int32Mul": function(a, b) {
+			return `Math.imul(${a}, ${b})`;
 		}
 	},
 
@@ -53,43 +86,55 @@ const
  * input channels in turn (with new color1/color2 values).
  */
 	STANDARD_BLEND_OPS = {
-        // C = (A*aa*(1-ab) + B*ab*(1-aa) + A*B*aa*ab) / (aa + ab - aa*ab)
+		// C = (A*aa*(1-ab) + B*ab*(1-aa) + A*B*aa*ab) / (aa + ab - aa*ab)
 		// This legacy version produces different results for ontoTransparent and ontoOpaque when fusion is opaque.
-        multiply: {
-            displayName: "multiply",
+		multiply: {
+			displayName: "multiply",
+			resultsInByteRange: true,
 
-            ontoOpaque: function (color1, color2, alpha1) {
-				destColor = color2 - intDiv((color1 ^ 0xFF) * color2 * alpha1, 255 * 255);
-            },
-            ontoTransparent: function (color1, color2, alpha1, alpha2) {
-                let
-                    newAlpha = (alpha1 + alpha2 - intDiv(alpha1 * alpha2, 255)) | 0,
+			ontoOpaque: function (color1, color2, alpha1) {
+				destColor = (color2 - int32Div(int32Mul(int32Mul(color1 ^ 0xFF, color2), alpha1), 65025)) | 0;
+			},
+			ontoTransparent: function (color1, color2, alpha1, alpha2) {
+				let
+					newAlpha = (alpha1 + alpha2 - intDiv(int32Mul(alpha1, alpha2), 255)) | 0,
 
-                    alpha12 = intDiv(alpha1 * alpha2, 255),
-                    alpha1n2 = intDiv(alpha1 * (alpha2 ^ 0xFF), 255),
-                    alphan12 = intDiv((alpha1 ^ 0xFF) * alpha2, 255);
+					alpha12 = intDiv(int32Mul(alpha1, alpha2), 255),
+					alpha1n2 = intDiv(int32Mul(alpha1, alpha2 ^ 0xFF), 255),
+					alphan12 = intDiv(int32Mul(alpha1 ^ 0xFF, alpha2), 255);
 
-                destColor = intDiv(color1 * alpha1n2 + color2 * alphan12 + intDiv(color1 * color2 * alpha12, 255), newAlpha);
-                destAlpha = newAlpha;
-            }
-        },
+				destColor = int32Div(
+					int32Mul(color1, alpha1n2) + int32Mul(color2, alphan12) + intDiv(int32Mul(int32Mul(color1, color2), alpha12), 255),
+					newAlpha
+				);
+				destAlpha = newAlpha;
+			}
+		},
 
 		// C = (A*aa*(1-ab) + B*ab*(1-aa) + A*B*aa*ab) / (aa + ab - aa*ab)
 		multiply2: {
 			displayName: "multiply",
 
+			/*
+			 * Math.ceil(p / 65025) == intDiv(p + 65024, 65025) for integers p >= 0.
+			 */
+			resultsInByteRange: true,
+
 			ontoOpaque: function (color1, color2, alpha1) {
-				destColor = color2 - Math.ceil(((color1 ^ 0xFF) * color2 * alpha1) / (255 * 255));
+				destColor = (color2 - int32Div(int32Mul(int32Mul(color1 ^ 0xFF, color2), alpha1) + 65024, 65025)) | 0;
 			},
 			ontoTransparent: function (color1, color2, alpha1, alpha2) {
 				let
-					newAlpha = (alpha1 + alpha2 - intDiv(alpha1 * alpha2, 255)) | 0,
+					newAlpha = (alpha1 + alpha2 - intDiv(int32Mul(alpha1, alpha2), 255)) | 0,
 
-					alpha12 = intDiv(alpha1 * alpha2, 255),
-					alpha1n2 = intDiv(alpha1 * (alpha2 ^ 0xFF), 255),
-					alphan12 = intDiv((alpha1 ^ 0xFF) * alpha2, 255);
+					alpha12 = intDiv(int32Mul(alpha1, alpha2), 255),
+					alpha1n2 = intDiv(int32Mul(alpha1, alpha2 ^ 0xFF), 255),
+					alphan12 = intDiv(int32Mul(alpha1 ^ 0xFF, alpha2), 255);
 
-				destColor = intDiv(color1 * alpha1n2 + color2 * alphan12 + intDiv(color1 * color2 * alpha12, 255), newAlpha);
+				destColor = int32Div(
+					int32Mul(color1, alpha1n2) + int32Mul(color2, alphan12) + intDiv(int32Mul(int32Mul(color1, color2), alpha12), 255),
+					newAlpha
+				);
 				destAlpha = newAlpha;
 			}
 		},
@@ -97,23 +142,29 @@ const
 		// C = A*d + B*(1-d) and d = aa / (aa + ab - aa*ab)
 		normal: {
 			displayName: "normal",
+
+			/*
+			 * Every product here fits in an int32, and every result is 0-255, so this is exact.
+			 */
+			resultsInByteRange: true,
+
 			ontoOpaque: function (color1, color2, alpha1) {
 				if (alpha1 == 255) {
 					destColor = color1;
 				} else {
 					let
-						invAlpha1 = 255 - alpha1;
-					
-					destColor = intDiv(color1 * alpha1 + color2 * invAlpha1, 255);
+						invAlpha1 = (255 - alpha1) | 0;
+
+					destColor = int32Div(int32Mul(color1, alpha1) + int32Mul(color2, invAlpha1), 255);
 				}
 			},
 			ontoTransparent: function (color1, color2, alpha1, alpha2) {
 				let
-					newAlpha = (alpha1 + alpha2 - intDiv(alpha1 * alpha2, 255)) | 0,
-					realAlpha = intDiv(alpha1 * 255, newAlpha),
-					invAlpha = 255 - realAlpha;
-				
-				destColor = intDiv(color1 * realAlpha + color2 * invAlpha, 255);
+					newAlpha = (alpha1 + alpha2 - intDiv(int32Mul(alpha1, alpha2), 255)) | 0,
+					realAlpha = intDiv(int32Mul(alpha1, 255), newAlpha),
+					invAlpha = (255 - realAlpha) | 0;
+
+				destColor = int32Div(int32Mul(color1, realAlpha) + int32Mul(color2, invAlpha), 255);
 				destAlpha = newAlpha;
 			}
 		},
@@ -123,15 +174,19 @@ const
 		add: {
 			displayName: "add",
 			unroundedAlpha: true,
+
+			/*
+			 * (color2 + p / 255) | 0 == color2 + intDiv(p, 255) for integers p >= 0. Results can exceed 255 and rely on
+			 * the clamped array, so this doesn't set resultsInByteRange.
+			 */
 			ontoOpaque: function (color1, color2, alpha1) {
-				destColor = (color2 + alpha1 * color1 / 255) | 0;
+				destColor = (color2 + intDiv(int32Mul(alpha1, color1), 255)) | 0;
 			},
 			ontoTransparent: function (color1, color2, alpha1, alpha2) {
 				let
-					newAlpha = (alpha1 + alpha2 - intDiv(alpha1 * alpha2, 255)) | 0;
-				
-				// No need to clamp the color to 0...255 since we're writing to a clamped array anyway
-				destColor = intDiv(alpha2 * color2 + alpha1 * color1, newAlpha);
+					newAlpha = (alpha1 + alpha2 - intDiv(int32Mul(alpha1, alpha2), 255)) | 0;
+
+				destColor = int32Div(int32Mul(alpha2, color2) + int32Mul(alpha1, color1), newAlpha);
 				destAlpha = newAlpha;
 			}
 		},
@@ -141,16 +196,20 @@ const
 		subtract: {
 			displayName: "subtract",
 			unroundedAlpha: false,
+
+			/*
+			 * When the result is negative, truncation and floor can differ, but both are clamped to 0 when stored. Results
+			 * rely on the clamped array, so this doesn't set resultsInByteRange.
+			 */
 			ontoOpaque: function (color1, color2, alpha1) {
-				destColor = (color2 + alpha1 * color1 / 255 - alpha1) | 0;
+				destColor = (color2 + intDiv(int32Mul(alpha1, color1), 255) - alpha1) | 0;
 			},
 			ontoTransparent: function (color1, color2, alpha1, alpha2) {
 				let
-					newAlpha = (alpha1 + alpha2 - intDiv(alpha1 * alpha2, 255)) | 0,
-					alpha12 = alpha1 * alpha2;
-				
-				// No need to clamp the color to 255 since we're writing to a clamped array anyway
-				destColor =intDiv(alpha2 * color2 + alpha1 * color1 - alpha12, newAlpha);
+					newAlpha = (alpha1 + alpha2 - intDiv(int32Mul(alpha1, alpha2), 255)) | 0,
+					alpha12 = int32Mul(alpha1, alpha2);
+
+				destColor = int32Div(int32Mul(alpha2, color2) + int32Mul(alpha1, color1) - alpha12, newAlpha);
 				destAlpha = newAlpha;
 			}
 		},
@@ -160,33 +219,34 @@ const
 		screen: {
 			displayName: "screen",
 			unroundedAlpha: false,
+
+			/*
+			 * floor((i + p / 255) / d) == floor((i + intDiv(p, 255)) / d) for integers i, p >= 0 and d > 0.
+			 */
+			resultsInByteRange: true,
+
 			ontoOpaque: function (color1, color2, alpha1) {
 				let
 					invAlpha1 = alpha1 ^ 0xFF;
-				
-				destColor = 0xFF ^ (
-					(
-						(color2 ^ 0xFF) * invAlpha1
-						+ (color1 ^ 0xFF) * (color2 ^ 0xFF) * alpha1 / 255
-					)
-					/ 255
+
+				destColor = 0xFF ^ int32Div(
+					int32Mul(color2 ^ 0xFF, invAlpha1) + intDiv(int32Mul(int32Mul(color1 ^ 0xFF, color2 ^ 0xFF), alpha1), 255),
+					255
 				);
 			},
 			ontoTransparent: function (color1, color2, alpha1, alpha2) {
 				let
-					newAlpha = (alpha1 + alpha2 - intDiv(alpha1 * alpha2, 255)) | 0,
-					
-					alpha12 = intDiv(alpha1 * alpha2, 255),
-					alpha1n2 = intDiv(alpha1 * (alpha2 ^ 0xFF), 255),
-					alphan12 = intDiv((alpha1 ^ 0xFF) * alpha2, 255);
-				
-				destColor = 0xFF ^ (
-					(
-						(color1 ^ 0xFF) * alpha1n2
-						+ (color2 ^ 0xFF) * alphan12
-						+ (color1 ^ 0xFF) * (color2 ^ 0xFF) * alpha12 / 255
-					)
-					/ newAlpha
+					newAlpha = (alpha1 + alpha2 - intDiv(int32Mul(alpha1, alpha2), 255)) | 0,
+
+					alpha12 = intDiv(int32Mul(alpha1, alpha2), 255),
+					alpha1n2 = intDiv(int32Mul(alpha1, alpha2 ^ 0xFF), 255),
+					alphan12 = intDiv(int32Mul(alpha1 ^ 0xFF, alpha2), 255);
+
+				destColor = 0xFF ^ int32Div(
+					int32Mul(color1 ^ 0xFF, alpha1n2)
+						+ int32Mul(color2 ^ 0xFF, alphan12)
+						+ intDiv(int32Mul(int32Mul(color1 ^ 0xFF, color2 ^ 0xFF), alpha12), 255),
+					newAlpha
 				);
 				destAlpha = newAlpha;
 			}
@@ -197,25 +257,32 @@ const
 		lighten: {
 			displayName: "lighten",
 			unroundedAlpha: false,
+			resultsInByteRange: true,
+
 			ontoOpaque: function (color1, color2, alpha1) {
 				let
 					invAlpha1 = alpha1 ^ 0xFF;
-				
-				destColor = color2 >= color1 ? color2 : intDiv(color2 * invAlpha1 + color1 * alpha1, 255);
+
+				destColor = color2 >= color1 ? color2 : int32Div(int32Mul(color2, invAlpha1) + int32Mul(color1, alpha1), 255);
 			},
 			ontoTransparent: function (color1, color2, alpha1, alpha2) {
 				let
-					newAlpha = (alpha1 + alpha2 - intDiv(alpha1 * alpha2, 255)) | 0,
-				
+					newAlpha = (alpha1 + alpha2 - intDiv(int32Mul(alpha1, alpha2), 255)) | 0,
+
 				// This alpha is used when color1 > color2
-					alpha12 = intDiv(alpha2 * (alpha1 ^ 0xFF), newAlpha),
+					alpha12 = intDiv(int32Mul(alpha2, alpha1 ^ 0xFF), newAlpha),
 					invAlpha12 = alpha12 ^ 0xFF,
-				
+
 				// This alpha is used when color2 > color1
-					alpha21 = intDiv(alpha1 * (alpha2 ^ 0xFF), newAlpha),
+					alpha21 = intDiv(int32Mul(alpha1, alpha2 ^ 0xFF), newAlpha),
 					invAlpha21 = alpha21 ^ 0xFF;
-				
-				destColor = (((color2 >= color1) ? (color1 * alpha21 + color2 * invAlpha21) : (color2 * alpha12 + color1 * invAlpha12)) / 255) | 0;
+
+				destColor = int32Div(
+					color2 >= color1
+						? (int32Mul(color1, alpha21) + int32Mul(color2, invAlpha21)) | 0
+						: (int32Mul(color2, alpha12) + int32Mul(color1, invAlpha12)) | 0,
+					255
+				);
 				destAlpha = newAlpha;
 			}
 		},
@@ -225,25 +292,32 @@ const
 		darken: {
 			displayName: "darken",
 			unroundedAlpha: false,
+			resultsInByteRange: true,
+
 			ontoOpaque: function (color1, color2, alpha1) {
 				let
 					invAlpha1 = alpha1 ^ 0xFF;
-				
-				destColor = color2 >= color1 ? intDiv(color2 * invAlpha1 + color1 * alpha1, 255) : color2;
+
+				destColor = color2 >= color1 ? int32Div(int32Mul(color2, invAlpha1) + int32Mul(color1, alpha1), 255) : color2;
 			},
 			ontoTransparent: function (color1, color2, alpha1, alpha2) {
 				let
-					newAlpha = (alpha1 + alpha2 - intDiv(alpha1 * alpha2, 255)) | 0,
-				
+					newAlpha = (alpha1 + alpha2 - intDiv(int32Mul(alpha1, alpha2), 255)) | 0,
+
 				// This alpha is used when color1 > color2
-					alpha12 = intDiv(alpha1 * (alpha2 ^ 0xFF), newAlpha),
+					alpha12 = intDiv(int32Mul(alpha1, alpha2 ^ 0xFF), newAlpha),
 					invAlpha12 = alpha12 ^ 0xFF,
-				
+
 				// This alpha is used when color2 > color1
-					alpha21 = intDiv(alpha2 * (alpha1 ^ 0xFF), newAlpha),
+					alpha21 = intDiv(int32Mul(alpha2, alpha1 ^ 0xFF), newAlpha),
 					invAlpha21 = alpha21 ^ 0xFF;
-				
-				destColor = (((color2 >= color1) ? (color2 * alpha21 + color1 * invAlpha21) : (color1 * alpha12 + color2 * invAlpha12)) / 255) | 0;
+
+				destColor = int32Div(
+					color2 >= color1
+						? (int32Mul(color2, alpha21) + int32Mul(color1, invAlpha21)) | 0
+						: (int32Mul(color1, alpha12) + int32Mul(color2, invAlpha12)) | 0,
+					255
+				);
 				destAlpha = newAlpha;
 			}
 		},
@@ -252,27 +326,27 @@ const
 		dodge: {
 			displayName: "dodge",
 			unroundedAlpha: false,
+			resultsInByteRange: true,
+
 			ontoOpaque: function (color1, color2, alpha1) {
 				let
 					invAlpha1 = alpha1 ^ 0xFF;
-				
-				destColor = intDiv(
-					color2 * invAlpha1
-						+ alpha1 * (color1 == 255 ? 255 : Math.min(255, intDiv(255 * color2, color1 ^ 0xFF))),
+
+				destColor = int32Div(
+					int32Mul(color2, invAlpha1) + int32Mul(alpha1, color1 == 255 ? 255 : Math.min(255, intDiv(int32Mul(255, color2), color1 ^ 0xFF))),
 					255
 				);
 			},
 			ontoTransparent: function (color1, color2, alpha1, alpha2) {
 				let
-					newAlpha = (alpha1 + alpha2 - intDiv(alpha1 * alpha2, 255)) | 0,
-					alpha12 = intDiv(alpha1 * alpha2, 255),
-					alpha1n2 = intDiv(alpha1 * (alpha2 ^ 0xFF), 255),
-					alphan12 = intDiv((alpha1 ^ 0xFF) * alpha2, 255);
-				
-				destColor = intDiv(
-					(color1 * alpha1n2)
-						+ (color2 * alphan12)
-						+ alpha12 * (color1 == 255 ? 255 : Math.min(255, intDiv(255 * color2, color1 ^ 0xFF))),
+					newAlpha = (alpha1 + alpha2 - intDiv(int32Mul(alpha1, alpha2), 255)) | 0,
+
+					alpha12 = intDiv(int32Mul(alpha1, alpha2), 255),
+					alpha1n2 = intDiv(int32Mul(alpha1, alpha2 ^ 0xFF), 255),
+					alphan12 = intDiv(int32Mul(alpha1 ^ 0xFF, alpha2), 255);
+
+				destColor = int32Div(
+					(int32Mul(color1, alpha1n2) + int32Mul(color2, alphan12) | 0) + int32Mul(alpha12, color1 == 255 ? 255 : Math.min(255, intDiv(int32Mul(255, color2), color1 ^ 0xFF))),
 					newAlpha
 				);
 				destAlpha = newAlpha;
@@ -283,28 +357,31 @@ const
 		burn: {
 			displayName: "burn",
 			unroundedAlpha: false,
+
+			/*
+			 * Math.min(255, p / c) ^ 0xFF == Math.min(255, intDiv(p, c)) ^ 0xFF for integers p >= 0, c > 0.
+			 */
+			resultsInByteRange: true,
+
 			ontoOpaque: function (color1, color2, alpha1) {
 				let
 					invAlpha1 = alpha1 ^ 0xFF;
-				
-				destColor = intDiv(
-					color2 * invAlpha1
-						+ alpha1 * (color1 == 0 ? 0 : Math.min(255, 255 * (color2 ^ 0xFF) / color1) ^ 0xFF),
+
+				destColor = int32Div(
+					int32Mul(color2, invAlpha1) + int32Mul(alpha1, color1 == 0 ? 0 : Math.min(255, intDiv(int32Mul(255, color2 ^ 0xFF), color1)) ^ 0xFF),
 					255
 				);
 			},
 			ontoTransparent: function (color1, color2, alpha1, alpha2) {
 				let
-					newAlpha = (alpha1 + alpha2 - intDiv(alpha1 * alpha2, 255)) | 0,
-					
-					alpha12 = intDiv(alpha1 * alpha2, 255),
-					alpha1n2 = intDiv(alpha1 * (alpha2 ^ 0xFF), 255),
-					alphan12 = intDiv((alpha1 ^ 0xFF) * alpha2, 255);
-				
-				destColor = intDiv(
-					color1 * alpha1n2
-						+ color2 * alphan12
-						+ alpha12 * (color1 == 0 ? 0 : Math.min(255, 255 * (color2 ^ 0xFF) / color1) ^ 0xFF),
+					newAlpha = (alpha1 + alpha2 - intDiv(int32Mul(alpha1, alpha2), 255)) | 0,
+
+					alpha12 = intDiv(int32Mul(alpha1, alpha2), 255),
+					alpha1n2 = intDiv(int32Mul(alpha1, alpha2 ^ 0xFF), 255),
+					alphan12 = intDiv(int32Mul(alpha1 ^ 0xFF, alpha2), 255);
+
+				destColor = int32Div(
+					(int32Mul(color1, alpha1n2) + int32Mul(color2, alphan12) | 0) + int32Mul(alpha12, color1 == 0 ? 0 : Math.min(255, intDiv(int32Mul(255, color2 ^ 0xFF), color1)) ^ 0xFF),
 					newAlpha
 				);
 				destAlpha = newAlpha;
@@ -316,35 +393,42 @@ const
 		overlay: {
 			displayName: "overlay",
 			unroundedAlpha: false,
+
+			/*
+			 * floor((i + p / 255) / d) == floor((i + intDiv(p, 255)) / d) for integers i, p >= 0 and d > 0.
+			 */
+			resultsInByteRange: true,
+
 			ontoOpaque: function (color1, color2, alpha1) {
 				let
 					invAlpha1 = alpha1 ^ 0xFF;
-				
-				destColor = intDiv(
-					invAlpha1 * color2
+
+				destColor = int32Div(
+					int32Mul(invAlpha1, color2)
 						+ (
-							color2 <= 127
-								? (alpha1 * 2 * color1 * color2 / 255)
-								: (alpha1 * ((2 * (color1 ^ 0xff) * (color2 ^ 0xff) / 255) ^ 0xff))
-						),
+						color2 <= 127
+							? intDiv(int32Mul(int32Mul(int32Mul(alpha1, 2), color1), color2), 255)
+							: int32Mul(alpha1, intDiv(int32Mul(int32Mul(2, color1 ^ 0xFF), color2 ^ 0xFF), 255) ^ 0xFF)
+					),
 					255
 				);
 			},
 			ontoTransparent: function (color1, color2, alpha1, alpha2) {
 				let
-					newAlpha = (alpha1 + alpha2 - intDiv(alpha1 * alpha2, 255)) | 0,
-					alpha12 = intDiv(alpha1 * alpha2, 255),
-					alpha1n2 = intDiv(alpha1 * (alpha2 ^ 0xFF), 255),
-					alphan12 = intDiv((alpha1 ^ 0xFF) * alpha2, 255);
-				
-				destColor = intDiv(
-					alpha1n2 * color1
-						+ alphan12 * color2
+					newAlpha = (alpha1 + alpha2 - intDiv(int32Mul(alpha1, alpha2), 255)) | 0,
+
+					alpha12 = intDiv(int32Mul(alpha1, alpha2), 255),
+					alpha1n2 = intDiv(int32Mul(alpha1, alpha2 ^ 0xFF), 255),
+					alphan12 = intDiv(int32Mul(alpha1 ^ 0xFF, alpha2), 255);
+
+				destColor = int32Div(
+					(int32Mul(alpha1n2, color1)
+						+ int32Mul(alphan12, color2) | 0)
 						+ (
-							color2 <= 127
-								? (alpha12 * 2 * color1 * color2 / 255)
-								: (alpha12 * ((2 * (color1 ^ 0xff) * (color2 ^ 0xff) / 255) ^ 0xff))
-						),
+						color2 <= 127
+							? intDiv(int32Mul(int32Mul(int32Mul(alpha12, 2), color1), color2), 255)
+							: int32Mul(alpha12, intDiv(int32Mul(int32Mul(2, color1 ^ 0xFF), color2 ^ 0xFF), 255) ^ 0xFF)
+					),
 					newAlpha
 				);
 				destAlpha = newAlpha;
@@ -357,38 +441,44 @@ const
 		hardLight: {
 			displayName: "hard light",
 			unroundedAlpha: false,
+
+			/*
+			 * floor((i + p / 255) / d) == floor((i + intDiv(p, 255)) / d) for integers i, p >= 0 and d > 0.
+			 */
+			resultsInByteRange: true,
+
 			ontoOpaque: function (color1, color2, alpha1) {
 				let
-					invAlpha1 = alpha1 ^ 0xff;
-				
-				destColor = intDiv(
-					invAlpha1 * color2
+					invAlpha1 = alpha1 ^ 0xFF;
+
+				destColor = int32Div(
+					int32Mul(invAlpha1, color2)
 						+ (
-							color1 <= 127
-								? (alpha1 * 2 * color1 * color2 / 255)
-								: (alpha1 * ((2 * (color1 ^ 0xff) * (color2 ^ 0xff) / 255) ^ 0xff))
-						),
+						color1 <= 127
+							? intDiv(int32Mul(int32Mul(int32Mul(alpha1, 2), color1), color2), 255)
+							: int32Mul(alpha1, intDiv(int32Mul(int32Mul(2, color1 ^ 0xFF), color2 ^ 0xFF), 255) ^ 0xFF)
+					),
 					255
 				);
 			},
 			ontoTransparent: function (color1, color2, alpha1, alpha2) {
 				let
-					newAlpha = (alpha1 + alpha2 - intDiv(alpha1 * alpha2, 255)) | 0,
-					alpha12 = intDiv(alpha1 * alpha2, 255),
-					alpha1n2 = intDiv(alpha1 * (alpha2 ^ 0xFF), 255),
-					alphan12 = intDiv((alpha1 ^ 0xFF) * alpha2, 255);
-				
-				destColor = intDiv(
-					alpha1n2 * color1
-						+ alphan12 * color2
+					newAlpha = (alpha1 + alpha2 - intDiv(int32Mul(alpha1, alpha2), 255)) | 0,
+
+					alpha12 = intDiv(int32Mul(alpha1, alpha2), 255),
+					alpha1n2 = intDiv(int32Mul(alpha1, alpha2 ^ 0xFF), 255),
+					alphan12 = intDiv(int32Mul(alpha1 ^ 0xFF, alpha2), 255);
+
+				destColor = int32Div(
+					(int32Mul(alpha1n2, color1)
+						+ int32Mul(alphan12, color2) | 0)
 						+ (
-							color1 <= 127
-								? (alpha12 * 2 * color1 * color2 / 255)
-								: (alpha12 * ((2 * (color1 ^ 0xff) * (color2 ^ 0xff) / 255) ^ 0xff))
-						),
+						color1 <= 127
+							? intDiv(int32Mul(int32Mul(int32Mul(alpha12, 2), color1), color2), 255)
+							: int32Mul(alpha12, intDiv(int32Mul(int32Mul(2, color1 ^ 0xFF), color2 ^ 0xFF), 255) ^ 0xFF)
+					),
 					newAlpha
 				);
-				
 				destAlpha = newAlpha;
 			}
 		},
@@ -398,39 +488,42 @@ const
 		softLight: {
 			displayName: "soft light",
 			unroundedAlpha: false,
+			resultsInByteRange: true,
+
 			ontoOpaque: function (color1, color2, alpha1) {
 				let
-					invAlpha1 = alpha1 ^ 0xff;
-				
-				destColor = intDiv(
-					invAlpha1 * color2
-						+ alpha1 * (
+					invAlpha1 = alpha1 ^ 0xFF;
+
+				destColor = int32Div(
+					int32Mul(invAlpha1, color2)
+						+ int32Mul(
+							alpha1,
 							color1 <= 127
-								? (intDiv((2 * color1 - 255) * softLightLUTSquare[color2], 255) + color2)
-								: (intDiv((2 * color1 - 255) * softLightLUTSquareRoot[color2], 255) + color2)
+							? (intDiv(int32Mul(2 * color1 - 255, softLightLUTSquare[color2]), 255) + color2) | 0
+							: (intDiv(int32Mul(2 * color1 - 255, softLightLUTSquareRoot[color2]), 255) + color2) | 0
 						),
 					255
 				);
 			},
 			ontoTransparent: function (color1, color2, alpha1, alpha2) {
 				let
-					newAlpha = (alpha1 + alpha2 - intDiv(alpha1 * alpha2, 255)) | 0,
-					
-					alpha12 = intDiv(alpha1 * alpha2, 255),
-					alpha1n2 = intDiv(alpha1 * (alpha2 ^ 0xFF), 255),
-					alphan12 = intDiv((alpha1 ^ 0xFF) * alpha2, 255);
-				
-				destColor = intDiv(
-					alpha1n2 * color1
-						+ alphan12 * color2
-						+ (
+					newAlpha = (alpha1 + alpha2 - intDiv(int32Mul(alpha1, alpha2), 255)) | 0,
+
+					alpha12 = intDiv(int32Mul(alpha1, alpha2), 255),
+					alpha1n2 = intDiv(int32Mul(alpha1, alpha2 ^ 0xFF), 255),
+					alphan12 = intDiv(int32Mul(alpha1 ^ 0xFF, alpha2), 255);
+
+				destColor = int32Div(
+					(int32Mul(alpha1n2, color1)
+						+ int32Mul(alphan12, color2) | 0)
+						+ int32Mul(
+							alpha12,
 							color1 <= 127
-								? alpha12 * (intDiv((2 * color1 - 255) * softLightLUTSquare[color2], 255) + color2)
-								: alpha12 * (intDiv((2 * color1 - 255) * softLightLUTSquareRoot[color2], 255) + color2)
+							? (intDiv(int32Mul(2 * color1 - 255, softLightLUTSquare[color2]), 255) + color2) | 0
+							: (intDiv(int32Mul(2 * color1 - 255, softLightLUTSquareRoot[color2]), 255) + color2) | 0
 						),
 					newAlpha
 				);
-				
 				destAlpha = newAlpha;
 			}
 		},
@@ -440,35 +533,37 @@ const
 		vividLight: {
 			displayName: "vivid light",
 			unroundedAlpha: false,
+			resultsInByteRange: true,
+
 			ontoOpaque: function (color1, color2, alpha1) {
 				let
-					invAlpha1 = alpha1 ^ 0xff;
-				
-				destColor = intDiv(
-					invAlpha1 * color2
+					invAlpha1 = alpha1 ^ 0xFF;
+
+				destColor = int32Div(
+					int32Mul(invAlpha1, color2)
 						+ (
 							color1 <= 127
-								? (alpha1 * ((color1 == 0) ? 0 : 255 - Math.min(255, intDiv((255 - color2) * 255, 2 * color1))))
-								: (alpha1 * (color1 == 255 ? 255 : Math.min(255, intDiv(color2 * 255, 2 * (255 - color1)))))
+								? int32Mul(alpha1, color1 == 0 ? 0 : 255 - Math.min(255, intDiv(int32Mul(255 - color2, 255), 2 * color1)))
+								: int32Mul(alpha1, color1 == 255 ? 255 : Math.min(255, intDiv(int32Mul(color2, 255), 2 * (255 - color1))))
 						),
 					255
 				);
 			},
 			ontoTransparent: function (color1, color2, alpha1, alpha2) {
 				let
-					newAlpha = (alpha1 + alpha2 - intDiv(alpha1 * alpha2, 255)) | 0,
-					
-					alpha12 = intDiv(alpha1 * alpha2, 255),
-					alpha1n2 = intDiv(alpha1 * (alpha2 ^ 0xFF), 255),
-					alphan12 = intDiv((alpha1 ^ 0xFF) * alpha2, 255);
-				
-				destColor = intDiv(
-					alpha1n2 * color1
-						+ alphan12 * color2
+					newAlpha = (alpha1 + alpha2 - intDiv(int32Mul(alpha1, alpha2), 255)) | 0,
+
+					alpha12 = intDiv(int32Mul(alpha1, alpha2), 255),
+					alpha1n2 = intDiv(int32Mul(alpha1, alpha2 ^ 0xFF), 255),
+					alphan12 = intDiv(int32Mul(alpha1 ^ 0xFF, alpha2), 255);
+
+				destColor = int32Div(
+					(int32Mul(alpha1n2, color1)
+						+ int32Mul(alphan12, color2) | 0)
 						+ (
 							color1 <= 127
-								? (alpha12 * ((color1 == 0) ? 0 : 255 - Math.min(255, intDiv((255 - color2) * 255, 2 * color1))))
-								: (alpha12 * (color1 == 255 ? 255 : Math.min(255, intDiv(color2 * 255, 2 * (255 - color1)))))
+								? int32Mul(alpha12, color1 == 0 ? 0 : 255 - Math.min(255, intDiv(int32Mul(255 - color2, 255), 2 * color1)))
+								: int32Mul(alpha12, color1 == 255 ? 255 : Math.min(255, intDiv(int32Mul(color2, 255), 2 * (255 - color1))))
 						),
 					newAlpha
 				);
@@ -480,28 +575,27 @@ const
 		linearLight: {
 			displayName: "linear light",
 			unroundedAlpha: false,
+			resultsInByteRange: true,
+
 			ontoOpaque: function (color1, color2, alpha1) {
 				let
-					invAlpha1 = alpha1 ^ 0xff;
-				
-				destColor = intDiv(
-					invAlpha1 * color2
-						+ alpha1 * Math.min(255, Math.max(0, color2 + 2 * color1 - 255)),
+					invAlpha1 = alpha1 ^ 0xFF;
+
+				destColor = int32Div(
+					int32Mul(invAlpha1, color2) + int32Mul(alpha1, Math.min(255, Math.max(0, color2 + 2 * color1 - 255))),
 					255
 				);
 			},
 			ontoTransparent: function (color1, color2, alpha1, alpha2) {
 				let
-					newAlpha = (alpha1 + alpha2 - intDiv(alpha1 * alpha2, 255)) | 0,
-					
-					alpha12 = intDiv(alpha1 * alpha2, 255),
-					alpha1n2 = intDiv(alpha1 * (alpha2 ^ 0xFF), 255),
-					alphan12 = intDiv((alpha1 ^ 0xFF) * alpha2, 255);
-				
-				destColor = intDiv(
-					alpha1n2 * color1
-						+ alphan12 * color2
-						+ alpha12 * Math.min(255, Math.max(0, color2 + 2 * color1 - 255)),
+					newAlpha = (alpha1 + alpha2 - intDiv(int32Mul(alpha1, alpha2), 255)) | 0,
+
+					alpha12 = intDiv(int32Mul(alpha1, alpha2), 255),
+					alpha1n2 = intDiv(int32Mul(alpha1, alpha2 ^ 0xFF), 255),
+					alphan12 = intDiv(int32Mul(alpha1 ^ 0xFF, alpha2), 255);
+
+				destColor = int32Div(
+					(int32Mul(alpha1n2, color1) + int32Mul(alphan12, color2) | 0) + int32Mul(alpha12, Math.min(255, Math.max(0, color2 + 2 * color1 - 255))),
 					newAlpha
 				);
 				destAlpha = newAlpha;
@@ -514,28 +608,27 @@ const
 		pinLight: {
 			displayName: "pin light",
 			unroundedAlpha: false,
+			resultsInByteRange: true,
+
 			ontoOpaque: function (color1, color2, alpha1) {
 				let
-					invAlpha1 = alpha1 ^ 0xff;
-				
-				destColor = intDiv(
-					invAlpha1 * color2
-						+ alpha1 * ((color2 >= 2 * color1) ? (2 * color1) : (color2 <= 2 * color1 - 255) ? (2 * color1 - 255) : color2),
+					invAlpha1 = alpha1 ^ 0xFF;
+
+				destColor = int32Div(
+					int32Mul(invAlpha1, color2) + int32Mul(alpha1, (color2 >= 2 * color1) ? (2 * color1) : (color2 <= 2 * color1 - 255) ? (2 * color1 - 255) : color2),
 					255
 				);
 			},
 			ontoTransparent: function (color1, color2, alpha1, alpha2) {
 				let
-					newAlpha = (alpha1 + alpha2 - intDiv(alpha1 * alpha2, 255)) | 0,
-					
-					alpha12 = intDiv(alpha1 * alpha2, 255),
-					alpha1n2 = intDiv(alpha1 * (alpha2 ^ 0xFF), 255),
-					alphan12 = intDiv((alpha1 ^ 0xFF) * alpha2, 255);
-				
-				destColor = intDiv(
-					alpha1n2 * color1
-						+ alphan12 * color2
-						+ alpha12 * ((color2 >= 2 * color1) ? (2 * color1) : (color2 <= 2 * color1 - 255) ? (2 * color1 - 255) : color2),
+					newAlpha = (alpha1 + alpha2 - intDiv(int32Mul(alpha1, alpha2), 255)) | 0,
+
+					alpha12 = intDiv(int32Mul(alpha1, alpha2), 255),
+					alpha1n2 = intDiv(int32Mul(alpha1, alpha2 ^ 0xFF), 255),
+					alphan12 = intDiv(int32Mul(alpha1 ^ 0xFF, alpha2), 255);
+
+				destColor = int32Div(
+					(int32Mul(alpha1n2, color1) + int32Mul(alphan12, color2) | 0) + int32Mul(alpha12, (color2 >= 2 * color1) ? (2 * color1) : (color2 <= 2 * color1 - 255) ? (2 * color1 - 255) : color2),
 					newAlpha
 				);
 				destAlpha = newAlpha;
@@ -624,7 +717,16 @@ function getLayerAlphaExpressionForVariant(alphaExpression, operation, variant) 
 	let
 		rounding = variant.unroundedAlpha ? "" : " | 0";
 
-	if (operation.customAlphaMix) {
+	if (!operation.customAlphaMix && !variant.unroundedAlpha) {
+		if (variant.masked && !variant.layerAlpha100) {
+			return `(Math.imul(Math.imul(${alphaExpression}, mask.data[maskIndex]), layerAlpha) / 25500 | 0)`;
+		} else if (variant.masked) {
+			return `(Math.imul(${alphaExpression}, mask.data[maskIndex]) / 255 | 0)`;
+		} else if (!variant.layerAlpha100) {
+			return `(Math.imul(${alphaExpression}, layerAlpha) / 100 | 0)`;
+		}
+		return alphaExpression;
+	} else if (operation.customAlphaMix) {
 		return alphaExpression;
 	} else if (variant.masked && !variant.layerAlpha100) {
 		return `(((${alphaExpression}) * mask.data[maskIndex] * layerAlpha / 25500) ${rounding})`;
@@ -1026,6 +1128,7 @@ function makeBlendOperation(functionName, operation, variant) {
 
 	if (operation.customAlphaMix) {
 		innerVars.alpha2 = getFusionAlphaExpressionForVariant(`fusion.data[${destPixIndexVar} + ALPHA_BYTE_OFFSET]`, variant);
+
 		innerVars.alphaMix = getAlphaMixExpressionForVariant(variant);
 		innerVars.invAlphaMix = "1.0 - alphaMix";
 
@@ -1090,6 +1193,14 @@ function makeBlendOperation(functionName, operation, variant) {
 		xIncrements.push("pixIndexDest += BYTES_PER_PIXEL");
 	}
 
+	// Truncating every increment to int32 means V8 doesn't need to check them for overflow
+	const truncate = inc => inc
+		.replace(/^(\w+)\+\+$/, "$1 = ($1 + 1) | 0")
+		.replace(/^(\w+) \+= (\w+)$/, "$1 = ($1 + $2) | 0");
+
+	yIncrements = yIncrements.map(truncate);
+	xIncrements = xIncrements.map(truncate);
+
 	let
 		result = `
 ${docCommentForVariant(operation, variant, parameters)}
@@ -1119,7 +1230,36 @@ CPBlend.${functionName} = function(${parameters.map(p => p.name).join(", ")}) {
 };
 `;
 
-	return result;
+	return makeInt32Kernel(result, variant, !!operation.resultsInByteRange);
+}
+
+/**
+ * Post-process a generated kernel so that V8 can compile it with fewer speculation checks:
+ *
+ * - Bitmap data arrays are read into locals once. If the operation's results are known to be integers 0-255, these
+ *   are plain Uint8Array views, so that stores don't need clamping. Otherwise they're the bitmaps' own (clamped)
+ *   arrays.
+ * - Index arithmetic is truncated to int32, so it needs no overflow checks.
+ * - layerAlpha is truncated to int32 up front.
+ *
+ * @param {string} code
+ * @param {Object} variant
+ * @param {boolean} uint8Views
+ * @returns {string}
+ */
+function makeInt32Kernel(code, variant, uint8Views) {
+	const
+		views = ["fusion", "layer"].concat(variant.masked ? ["mask"] : [])
+			.map(name => uint8Views
+				? `\t\t${name}Data = new Uint8Array(${name}.data.buffer, ${name}.data.byteOffset, ${name}.data.length),\n`
+				: `\t\t${name}Data = ${name}.data,\n`)
+			.join("");
+
+	return code
+		.replace(/\b(fusion|layer|mask)\.data\b/g, "$1Data")
+		.replace(/\[(pixIndex|pixIndexDest) \+ ([\w ]+)\]/g, "[($1 + $2) | 0]")
+		.replace(/(\) \{\n\tlet\n)/, "$1" + views)
+		.replace(/(;\n\t\t\n\tfor \(let y)/, ";\n\n\tlayerAlpha = layerAlpha | 0;\n\t\n\tfor (let y");
 }
 
 function makeBlendOperations() {
@@ -1222,8 +1362,8 @@ const
 	BYTES_PER_PIXEL = 4,
 	ALPHA_BYTE_OFFSET = 3,
 	
-	softLightLUTSquare = new Array(256),
-	softLightLUTSquareRoot = new Array(256);
+	softLightLUTSquare = new Int32Array(256),
+	softLightLUTSquareRoot = new Int32Array(256);
 
 ${makeBlendOperations()}
 

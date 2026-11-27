@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>Benchmark CPBlend against CPBlendNew</title>
+<!-- Swap in the browser canvas helpers, which the bundle normally does via package.json's "browser" field -->
+<script type="importmap">
+{
+	"imports": {
+		"/js/util/Canvas.js": "/js/browser/util/Canvas.js"
+	}
+}
+</script>
+<style>
+	body { font-family: sans-serif; margin: 2em; }
+	pre { font-size: 13px; }
+</style>
+</head>
+<body>
+<h1>CPBlend vs CPBlendNew</h1>
+<p>
+	Serve the repository root (<code>npm start</code>) and open <code>/test/blending/new/index.html</code>.
+	Options: <code>?scenarios=full,patch&amp;datasets=noise,painting&amp;samples=15&amp;warmup=20&amp;warmupMs=100&amp;filter=normalOnto</code>
+</p>
+<pre id="log">Running...
+</pre>
+<script type="module">
+	import {runBenchmark, parseBrowserOptions} from "./benchmark.js";
+
+	const
+		logElem = document.getElementById("log"),
+		log = line => { logElem.textContent += line + "\n"; };
+
+	log(navigator.userAgent);
+
+	runBenchmark(parseBrowserOptions(location.search), log).then(results => {
+		window.benchmarkResults = results;
+		log("Done.");
+	}, error => {
+		log("Error: " + error.stack);
+		window.benchmarkResults = {error: String(error)};
+	});
+</script>
+</body>
+</html>
