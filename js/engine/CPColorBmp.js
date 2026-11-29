@@ -25,6 +25,26 @@ import CPRect from "../util/CPRect.js";
 import {createCanvas} from "../util/Canvas.js";
 import {createImageData} from "../util/Canvas.js";
 
+const
+    packBytes = new Uint8Array(4),
+    packWord = new Int32Array(packBytes.buffer);
+
+/**
+ * Convert an ARGB color into the (signed) 32-bit word which holds that pixel when viewing a CPColorBmp's data as an
+ * Int32Array/Uint32Array on this platform.
+ *
+ * @param {int} color - ARGB
+ * @returns {int}
+ */
+function packPixelToInt32(color) {
+    packBytes[CPColorBmp.RED_BYTE_OFFSET] = (color >> 16) & 0xFF;
+    packBytes[CPColorBmp.GREEN_BYTE_OFFSET] = (color >> 8) & 0xFF;
+    packBytes[CPColorBmp.BLUE_BYTE_OFFSET] = color & 0xFF;
+    packBytes[CPColorBmp.ALPHA_BYTE_OFFSET] = (color >> 24) & 0xFF;
+
+    return packWord[0];
+}
+
 export default class CPColorBmp extends CPBitmap {
     /**
      * A 32bpp bitmap class (one byte per channel in RGBA order)
@@ -390,40 +410,34 @@ export default class CPColorBmp extends CPBitmap {
     }
 
     /**
-     * Flood fill the given color starting from the given point
-     * @param x int
-     * @param y int
-     * @param color int
+     * Flood fill the given color starting from the given point.
+     *
+     * @param {int} x
+     * @param {int} y
+     * @param {int} color - ARGB
+     * @param {?CPRect} clipRect - If supplied, the fill is confined to this rectangle
+     * @param {?CPGreyBmp} mask - If supplied, a selection mask the same size as this bitmap. Pixels where the mask is
+     * zero are neither filled nor filled through.
      */
-    floodFill(x, y, color) {
-        if (!this.isInside(x, y)) {
+    floodFill(x, y, color, clipRect = null, mask = null) {
+        let
+            clip = this._getFloodFillClip(clipRect, mask),
+            data = this.data,
+            maskData = mask ? mask.data : null;
+
+        if (!clip.containsPoint({x, y}) || maskData && maskData[y * this.width + x] === 0) {
             return;
         }
 
         let
             oldColor = this.getPixel(x, y),
-
             oldAlpha = (oldColor >> 24) & 0xFF,
-            oldRed = (oldColor >> 16) & 0xFF,
-            oldGreen = (oldColor >> 8) & 0xFF,
-            oldBlue = oldColor & 0xFF,
-
             colorAlpha = (color >> 24) & 0xFF,
-            colorRed = (color >> 16) & 0xFF,
-            colorGreen = (color >> 8) & 0xFF,
-            colorBlue = color & 0xFF,
 
-            stack = [],
-            clip = this.getBounds(),
-
-            data = this.data;
-
-        // Change the left and right bounds from pixel indexes into byte indexes for easy clipping
-        clip.left *= CPColorBmp.BYTES_PER_PIXEL;
-        clip.right *= CPColorBmp.BYTES_PER_PIXEL;
-
-        stack.push({x1: x * CPColorBmp.BYTES_PER_PIXEL, x2: x * CPColorBmp.BYTES_PER_PIXEL, y: y, dy: -1});
-        stack.push({x1: x * CPColorBmp.BYTES_PER_PIXEL, x2: x * CPColorBmp.BYTES_PER_PIXEL, y: y + 1, dy: 1});
+            // Compare and fill whole pixels at once
+            data32 = new Int32Array(data.buffer, data.byteOffset, this.width * this.height),
+            fillValue = packPixelToInt32(color),
+            cmpMask, cmpValue;
 
         /*
          * If we are filling 100% transparent areas then we need to ignore the residual color information
@@ -435,181 +449,190 @@ export default class CPColorBmp extends CPBitmap {
                 return;
             }
 
-            while (stack.length > 0) {
-                let
-                    line = stack.pop();
-
-                if (line.y < clip.top || line.y >= clip.bottom) {
-                    continue;
-                }
-
-                let
-                    lineOffset = this.offsetOfPixel(0, line.y),
-
-                    left = line.x1, next;
-
-                while (
-                    left >= clip.left
-                    && data[left + lineOffset + CPColorBmp.ALPHA_BYTE_OFFSET] == 0
-                ) {
-                    data[left + lineOffset + CPColorBmp.RED_BYTE_OFFSET] = colorRed;
-                    data[left + lineOffset + CPColorBmp.GREEN_BYTE_OFFSET] = colorGreen;
-                    data[left + lineOffset + CPColorBmp.BLUE_BYTE_OFFSET] = colorBlue;
-                    data[left + lineOffset + CPColorBmp.ALPHA_BYTE_OFFSET] = colorAlpha;
-
-                    left -= CPColorBmp.BYTES_PER_PIXEL;
-                }
-
-                if (left >= line.x1) {
-                    while (
-                        left <= line.x2
-                        && data[left + lineOffset + CPColorBmp.ALPHA_BYTE_OFFSET] != oldAlpha
-                    ) {
-                        left += CPColorBmp.BYTES_PER_PIXEL;
-                    }
-                    next = left + CPColorBmp.BYTES_PER_PIXEL;
-                    if (left > line.x2) {
-                        continue;
-                    }
-                } else {
-                    left += CPColorBmp.BYTES_PER_PIXEL;
-                    if (left < line.x1) {
-                        stack.push({x1: left, x2: line.x1 - CPColorBmp.BYTES_PER_PIXEL, y: line.y - line.dy, dy: -line.dy});
-                    }
-                    next = line.x1 + CPColorBmp.BYTES_PER_PIXEL;
-                }
-
-                do {
-                    data[left + lineOffset + CPColorBmp.RED_BYTE_OFFSET] = colorRed;
-                    data[left + lineOffset + CPColorBmp.GREEN_BYTE_OFFSET] = colorGreen;
-                    data[left + lineOffset + CPColorBmp.BLUE_BYTE_OFFSET] = colorBlue;
-                    data[left + lineOffset + CPColorBmp.ALPHA_BYTE_OFFSET] = colorAlpha;
-
-                    while (
-                        next < clip.right
-                        && data[next + lineOffset + CPColorBmp.ALPHA_BYTE_OFFSET] == oldAlpha
-                    ) {
-                        data[next + lineOffset + CPColorBmp.RED_BYTE_OFFSET] = colorRed;
-                        data[next + lineOffset + CPColorBmp.GREEN_BYTE_OFFSET] = colorGreen;
-                        data[next + lineOffset + CPColorBmp.BLUE_BYTE_OFFSET] = colorBlue;
-                        data[next + lineOffset + CPColorBmp.ALPHA_BYTE_OFFSET] = colorAlpha;
-
-                        next += CPColorBmp.BYTES_PER_PIXEL;
-                    }
-                    stack.push({x1: left, x2: next - CPColorBmp.BYTES_PER_PIXEL, y: line.y + line.dy, dy: line.dy});
-
-                    if (next - CPColorBmp.BYTES_PER_PIXEL > line.x2) {
-                        stack.push({x1: line.x2 + CPColorBmp.BYTES_PER_PIXEL, x2: next - CPColorBmp.BYTES_PER_PIXEL, y: line.y - line.dy, dy: -line.dy});
-                    }
-
-                    left = next + CPColorBmp.BYTES_PER_PIXEL;
-                    while (
-                        left <= line.x2 && data[left + lineOffset + CPColorBmp.ALPHA_BYTE_OFFSET] != oldAlpha
-                    ) {
-                        left += CPColorBmp.BYTES_PER_PIXEL;
-                    }
-
-                    next = left + CPColorBmp.BYTES_PER_PIXEL;
-                } while (left <= line.x2);
-            }
+            cmpMask = packPixelToInt32(0xFF000000);
+            cmpValue = 0;
         } else {
             if (color == oldColor) {
                 return;
             }
 
-            while (stack.length > 0) {
-                let
-                    line = stack.pop();
+            cmpMask = -1;
+            cmpValue = packPixelToInt32(oldColor);
+        }
 
-                if (line.y < clip.top || line.y >= clip.bottom) {
+        if (maskData) {
+            this._floodFillMasked(data32, x, y, clip, cmpMask, cmpValue, fillValue, maskData);
+        } else {
+            this._floodFillUnmasked(data32, x, y, clip, cmpMask, cmpValue, fillValue);
+        }
+    }
+
+    /**
+     * Scanline flood fill the connected matching pixels (see floodFill()).
+     *
+     * This is kept separate from the masked version so this hot loop doesn't need to test for the mask.
+     *
+     * @param {Int32Array} data32 - Pixel data with one element per pixel
+     * @param {int} x
+     * @param {int} y
+     * @param {CPRect} clip
+     * @param {int} cmpMask - Pixels where (pixel & cmpMask) === cmpValue are filled
+     * @param {int} cmpValue
+     * @param {int} fillValue - Packed pixel value to fill with
+     * @private
+     */
+    _floodFillUnmasked(data32, x, y, clip, cmpMask, cmpValue, fillValue) {
+        let
+            stack = [],
+            width = this.width,
+            clipLeft = clip.left,
+            clipRight = clip.right,
+            clipTop = clip.top,
+            clipBottom = clip.bottom;
+
+        stack.push({x1: x, x2: x, y: y, dy: -1});
+        stack.push({x1: x, x2: x, y: y + 1, dy: 1});
+
+        while (stack.length > 0) {
+            let
+                line = stack.pop();
+
+            if (line.y < clipTop || line.y >= clipBottom) {
+                continue;
+            }
+
+            let
+                lineOffset = line.y * width,
+
+                left = line.x1, next;
+
+            while (left >= clipLeft && (data32[left + lineOffset] & cmpMask) === cmpValue) {
+                data32[left + lineOffset] = fillValue;
+
+                left--;
+            }
+
+            if (left >= line.x1) {
+                while (left <= line.x2 && !((data32[left + lineOffset] & cmpMask) === cmpValue)) {
+                    left++;
+                }
+                next = left + 1;
+                if (left > line.x2) {
                     continue;
                 }
-
-                let
-                    lineOffset = this.offsetOfPixel(0, line.y),
-
-                    left = line.x1, next;
-
-                while (
-                    left >= clip.left
-                    && data[left + lineOffset + CPColorBmp.RED_BYTE_OFFSET] == oldRed
-                    && data[left + lineOffset + CPColorBmp.GREEN_BYTE_OFFSET] == oldGreen
-                    && data[left + lineOffset + CPColorBmp.BLUE_BYTE_OFFSET] == oldBlue
-                    && data[left + lineOffset + CPColorBmp.ALPHA_BYTE_OFFSET] == oldAlpha
-                ) {
-                    data[left + lineOffset + CPColorBmp.RED_BYTE_OFFSET] = colorRed;
-                    data[left + lineOffset + CPColorBmp.GREEN_BYTE_OFFSET] = colorGreen;
-                    data[left + lineOffset + CPColorBmp.BLUE_BYTE_OFFSET] = colorBlue;
-                    data[left + lineOffset + CPColorBmp.ALPHA_BYTE_OFFSET] = colorAlpha;
-
-                    left -= CPColorBmp.BYTES_PER_PIXEL;
+            } else {
+                left++;
+                if (left < line.x1) {
+                    stack.push({x1: left, x2: line.x1 - 1, y: line.y - line.dy, dy: -line.dy});
                 }
-
-                if (left >= line.x1) {
-                    while (
-                        left <= line.x2
-                        && !(
-                            data[left + lineOffset + CPColorBmp.RED_BYTE_OFFSET] == oldRed
-                            && data[left + lineOffset + CPColorBmp.GREEN_BYTE_OFFSET] == oldGreen
-                            && data[left + lineOffset + CPColorBmp.BLUE_BYTE_OFFSET] == oldBlue
-                            && data[left + lineOffset + CPColorBmp.ALPHA_BYTE_OFFSET] == oldAlpha
-                        )
-                    ) {
-                        left += CPColorBmp.BYTES_PER_PIXEL;
-                    }
-                    next = left + CPColorBmp.BYTES_PER_PIXEL;
-                    if (left > line.x2) {
-                        continue;
-                    }
-                } else {
-                    left += CPColorBmp.BYTES_PER_PIXEL;
-                    if (left < line.x1) {
-                        stack.push({x1: left, x2: line.x1 - CPColorBmp.BYTES_PER_PIXEL, y: line.y - line.dy, dy: -line.dy});
-                    }
-                    next = line.x1 + CPColorBmp.BYTES_PER_PIXEL;
-                }
-
-                do {
-                    data[left + lineOffset + CPColorBmp.RED_BYTE_OFFSET] = colorRed;
-                    data[left + lineOffset + CPColorBmp.GREEN_BYTE_OFFSET] = colorGreen;
-                    data[left + lineOffset + CPColorBmp.BLUE_BYTE_OFFSET] = colorBlue;
-                    data[left + lineOffset + CPColorBmp.ALPHA_BYTE_OFFSET] = colorAlpha;
-
-                    while (
-                        next < clip.right
-                        && data[next + lineOffset + CPColorBmp.RED_BYTE_OFFSET] == oldRed
-                        && data[next + lineOffset + CPColorBmp.GREEN_BYTE_OFFSET] == oldGreen
-                        && data[next + lineOffset + CPColorBmp.BLUE_BYTE_OFFSET] == oldBlue
-                        && data[next + lineOffset + CPColorBmp.ALPHA_BYTE_OFFSET] == oldAlpha
-                    ) {
-                        data[next + lineOffset + CPColorBmp.RED_BYTE_OFFSET] = colorRed;
-                        data[next + lineOffset + CPColorBmp.GREEN_BYTE_OFFSET] = colorGreen;
-                        data[next + lineOffset + CPColorBmp.BLUE_BYTE_OFFSET] = colorBlue;
-                        data[next + lineOffset + CPColorBmp.ALPHA_BYTE_OFFSET] = colorAlpha;
-
-                        next += CPColorBmp.BYTES_PER_PIXEL;
-                    }
-                    stack.push({x1: left, x2: next - CPColorBmp.BYTES_PER_PIXEL, y: line.y + line.dy, dy: line.dy});
-
-                    if (next - CPColorBmp.BYTES_PER_PIXEL > line.x2) {
-                        stack.push({x1: line.x2 + CPColorBmp.BYTES_PER_PIXEL, x2: next - CPColorBmp.BYTES_PER_PIXEL, y: line.y - line.dy, dy: -line.dy});
-                    }
-
-                    left = next + CPColorBmp.BYTES_PER_PIXEL;
-                    while (
-                        left <= line.x2 && !(
-                            data[left + lineOffset + CPColorBmp.RED_BYTE_OFFSET] == oldRed
-                            && data[left + lineOffset + CPColorBmp.GREEN_BYTE_OFFSET] == oldGreen
-                            && data[left + lineOffset + CPColorBmp.BLUE_BYTE_OFFSET] == oldBlue
-                            && data[left + lineOffset + CPColorBmp.ALPHA_BYTE_OFFSET] == oldAlpha
-                        )
-                    ) {
-                        left += CPColorBmp.BYTES_PER_PIXEL;
-                    }
-
-                    next = left + CPColorBmp.BYTES_PER_PIXEL;
-                } while (left <= line.x2);
+                next = line.x1 + 1;
             }
+
+            do {
+                data32[left + lineOffset] = fillValue;
+
+                while (next < clipRight && (data32[next + lineOffset] & cmpMask) === cmpValue) {
+                    data32[next + lineOffset] = fillValue;
+
+                    next++;
+                }
+                stack.push({x1: left, x2: next - 1, y: line.y + line.dy, dy: line.dy});
+
+                if (next - 1 > line.x2) {
+                    stack.push({x1: line.x2 + 1, x2: next - 1, y: line.y - line.dy, dy: -line.dy});
+                }
+
+                left = next + 1;
+                while (left <= line.x2 && !((data32[left + lineOffset] & cmpMask) === cmpValue)) {
+                    left++;
+                }
+
+                next = left + 1;
+            } while (left <= line.x2);
+        }
+    }
+
+    /**
+     * Scanline flood fill the connected matching pixels whose selection mask is non-zero (see floodFill()).
+     *
+     * @param {Int32Array} data32 - Pixel data with one element per pixel
+     * @param {int} x
+     * @param {int} y
+     * @param {CPRect} clip
+     * @param {int} cmpMask - Pixels where (pixel & cmpMask) === cmpValue are filled
+     * @param {int} cmpValue
+     * @param {int} fillValue - Packed pixel value to fill with
+     * @param {Uint8Array} maskData - Selection mask the same dimensions as this bitmap
+     * @private
+     */
+    _floodFillMasked(data32, x, y, clip, cmpMask, cmpValue, fillValue, maskData) {
+        let
+            stack = [],
+            width = this.width,
+            clipLeft = clip.left,
+            clipRight = clip.right,
+            clipTop = clip.top,
+            clipBottom = clip.bottom;
+
+        stack.push({x1: x, x2: x, y: y, dy: -1});
+        stack.push({x1: x, x2: x, y: y + 1, dy: 1});
+
+        while (stack.length > 0) {
+            let
+                line = stack.pop();
+
+            if (line.y < clipTop || line.y >= clipBottom) {
+                continue;
+            }
+
+            let
+                lineOffset = line.y * width,
+
+                left = line.x1, next;
+
+            while (left >= clipLeft && (data32[left + lineOffset] & cmpMask) === cmpValue && maskData[left + lineOffset] !== 0) {
+                data32[left + lineOffset] = fillValue;
+
+                left--;
+            }
+
+            if (left >= line.x1) {
+                while (left <= line.x2 && !((data32[left + lineOffset] & cmpMask) === cmpValue && maskData[left + lineOffset] !== 0)) {
+                    left++;
+                }
+                next = left + 1;
+                if (left > line.x2) {
+                    continue;
+                }
+            } else {
+                left++;
+                if (left < line.x1) {
+                    stack.push({x1: left, x2: line.x1 - 1, y: line.y - line.dy, dy: -line.dy});
+                }
+                next = line.x1 + 1;
+            }
+
+            do {
+                data32[left + lineOffset] = fillValue;
+
+                while (next < clipRight && (data32[next + lineOffset] & cmpMask) === cmpValue && maskData[next + lineOffset] !== 0) {
+                    data32[next + lineOffset] = fillValue;
+
+                    next++;
+                }
+                stack.push({x1: left, x2: next - 1, y: line.y + line.dy, dy: line.dy});
+
+                if (next - 1 > line.x2) {
+                    stack.push({x1: line.x2 + 1, x2: next - 1, y: line.y - line.dy, dy: -line.dy});
+                }
+
+                left = next + 1;
+                while (left <= line.x2 && !((data32[left + lineOffset] & cmpMask) === cmpValue && maskData[left + lineOffset] !== 0)) {
+                    left++;
+                }
+
+                next = left + 1;
+            } while (left <= line.x2);
         }
     }
 

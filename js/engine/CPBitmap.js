@@ -42,5 +42,29 @@ export default class CPBitmap {
     isInside(x, y) {
         return x >= 0 && y >= 0 && x < this.width && y < this.height;
     }
+
+    /**
+     * Get the area that a flood fill is allowed to affect: the bitmap's bounds, optionally restricted to the given
+     * rectangle.
+     *
+     * @param {?CPRect} clipRect
+     * @param {?CPBitmap} mask - Selection mask which must have the same dimensions as this bitmap
+     * @returns {CPRect}
+     * @protected
+     */
+    _getFloodFillClip(clipRect, mask) {
+        if (mask && (mask.width !== this.width || mask.height !== this.height)) {
+            throw new Error("Flood fill selection mask must have the same dimensions as the bitmap");
+        }
+
+        let
+            clip = this.getBounds();
+
+        if (clipRect) {
+            clip.clipTo(clipRect);
+        }
+
+        return clip;
+    }
 }
 

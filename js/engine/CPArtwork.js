@@ -1388,10 +1388,10 @@ export default function CPArtwork(_width, _height) {
 	        prepareForLayerPaintUndo();
 	        paintUndoArea = paintArea.clone();
 
-	        target.floodFill(~~x, ~~y, curColor | 0xff000000);
+	        curSelection.floodFill(target, ~~x, ~~y, curColor | 0xff000000);
 
-            // The fill may have spread outside the selection, so revert that part
-            clipPaintToSelection(target, this.getBounds());
+	        // Blend partially-selected pixels back towards their original values
+	        clipPaintToSelection(target, paintArea);
 
 	        addUndo(new CPUndoPaint());
 	        invalidateLayerPaint(curLayer, paintArea);

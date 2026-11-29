@@ -147,54 +147,88 @@ export default class CPGreyBmp extends CPBitmap {
     }
 
     /**
-     * Flood fill the given color starting from the given point
+     * Flood fill the given color starting from the given point.
+     *
      * @param {int} x
      * @param {int} y
      * @param {int} color
+     * @param {?CPRect} clipRect - If supplied, the fill is confined to this rectangle
+     * @param {?CPGreyBmp} mask - If supplied, a selection mask the same size as this bitmap. Pixels where the mask is
+     * zero are neither filled nor filled through.
      */
-    floodFill(x, y, color) {
-        if (!this.isInside(x, y)) {
+    floodFill(x, y, color, clipRect = null, mask = null) {
+        let
+            clip = this._getFloodFillClip(clipRect, mask),
+            data = this.data,
+            maskData = mask ? mask.data : null,
+            startIndex = this.offsetOfPixel(x, y);
+
+        if (!clip.containsPoint({x, y}) || maskData && maskData[startIndex] === 0) {
             return;
         }
-        
+
         color = color & 0xFF;
-        
+
         let
-            oldColor = this.getPixel(x, y),
-            
-            stack = [],
-            clip = this.getBounds(),
-            
-            data = this.data;
-        
-        stack.push({x1: x, x2: x, y: y, dy: -1});
-        stack.push({x1: x, x2: x, y: y + 1, dy: 1});
-        
+            oldColor = data[startIndex];
+
         if (color == oldColor) {
             return;
         }
-    
+
+        if (maskData) {
+            this._floodFillMasked(data, x, y, clip, oldColor, color, maskData);
+        } else {
+            this._floodFillUnmasked(data, x, y, clip, oldColor, color);
+        }
+    }
+
+    /**
+     * Scanline flood fill the connected pixels of oldColor (see floodFill()).
+     *
+     * This is kept separate from the masked version so this hot loop doesn't need to test for the mask.
+     *
+     * @param {(Uint8Array|Uint16Array|Uint32Array)} data
+     * @param {int} x
+     * @param {int} y
+     * @param {CPRect} clip
+     * @param {int} oldColor - Pixels of this value are filled
+     * @param {int} color
+     * @private
+     */
+    _floodFillUnmasked(data, x, y, clip, oldColor, color) {
+        let
+            stack = [],
+            width = this.width,
+            clipLeft = clip.left,
+            clipRight = clip.right,
+            clipTop = clip.top,
+            clipBottom = clip.bottom;
+
+        stack.push({x1: x, x2: x, y: y, dy: -1});
+        stack.push({x1: x, x2: x, y: y + 1, dy: 1});
+
         while (stack.length > 0) {
             let
                 line = stack.pop();
-    
-            if (line.y < clip.top || line.y >= clip.bottom) {
+
+            if (line.y < clipTop || line.y >= clipBottom) {
                 continue;
             }
-    
+
             let
-                lineOffset = this.offsetOfPixel(0, line.y),
-    
+                lineOffset = line.y * width,
+
                 left = line.x1, next;
-    
-            while (left >= clip.left && data[left + lineOffset] == oldColor) {
+
+            while (left >= clipLeft && data[left + lineOffset] === oldColor) {
                 data[left + lineOffset] = color;
-    
+
                 left--;
             }
-    
+
             if (left >= line.x1) {
-                while (left <= line.x2 && data[left + lineOffset] != oldColor) {
+                while (left <= line.x2 && !(data[left + lineOffset] === oldColor)) {
                     left++;
                 }
                 next = left + 1;
@@ -208,26 +242,109 @@ export default class CPGreyBmp extends CPBitmap {
                 }
                 next = line.x1 + 1;
             }
-    
+
             do {
                 data[left + lineOffset] = color;
-    
-                while (next < clip.right && data[next + lineOffset] == oldColor) {
+
+                while (next < clipRight && data[next + lineOffset] === oldColor) {
                     data[next + lineOffset] = color;
-    
+
                     next++;
                 }
                 stack.push({x1: left, x2: next - 1, y: line.y + line.dy, dy: line.dy});
-    
+
                 if (next - 1 > line.x2) {
                     stack.push({x1: line.x2 + 1, x2: next - 1, y: line.y - line.dy, dy: -line.dy});
                 }
-    
+
                 left = next + 1;
-                while (left <= line.x2 && data[left + lineOffset] != oldColor) {
+                while (left <= line.x2 && !(data[left + lineOffset] === oldColor)) {
                     left++;
                 }
-    
+
+                next = left + 1;
+            } while (left <= line.x2);
+        }
+    }
+
+    /**
+     * Scanline flood fill the connected pixels of oldColor whose selection mask is non-zero (see floodFill()).
+     *
+     * @param {(Uint8Array|Uint16Array|Uint32Array)} data
+     * @param {int} x
+     * @param {int} y
+     * @param {CPRect} clip
+     * @param {int} oldColor - Pixels of this value are filled
+     * @param {int} color
+     * @param {Uint8Array} maskData - Selection mask the same dimensions as this bitmap
+     * @private
+     */
+    _floodFillMasked(data, x, y, clip, oldColor, color, maskData) {
+        let
+            stack = [],
+            width = this.width,
+            clipLeft = clip.left,
+            clipRight = clip.right,
+            clipTop = clip.top,
+            clipBottom = clip.bottom;
+
+        stack.push({x1: x, x2: x, y: y, dy: -1});
+        stack.push({x1: x, x2: x, y: y + 1, dy: 1});
+
+        while (stack.length > 0) {
+            let
+                line = stack.pop();
+
+            if (line.y < clipTop || line.y >= clipBottom) {
+                continue;
+            }
+
+            let
+                lineOffset = line.y * width,
+
+                left = line.x1, next;
+
+            while (left >= clipLeft && data[left + lineOffset] === oldColor && maskData[left + lineOffset] !== 0) {
+                data[left + lineOffset] = color;
+
+                left--;
+            }
+
+            if (left >= line.x1) {
+                while (left <= line.x2 && !(data[left + lineOffset] === oldColor && maskData[left + lineOffset] !== 0)) {
+                    left++;
+                }
+                next = left + 1;
+                if (left > line.x2) {
+                    continue;
+                }
+            } else {
+                left++;
+                if (left < line.x1) {
+                    stack.push({x1: left, x2: line.x1 - 1, y: line.y - line.dy, dy: -line.dy});
+                }
+                next = line.x1 + 1;
+            }
+
+            do {
+                data[left + lineOffset] = color;
+
+                while (next < clipRight && data[next + lineOffset] === oldColor && maskData[next + lineOffset] !== 0) {
+                    data[next + lineOffset] = color;
+
+                    next++;
+                }
+                stack.push({x1: left, x2: next - 1, y: line.y + line.dy, dy: line.dy});
+
+                if (next - 1 > line.x2) {
+                    stack.push({x1: line.x2 + 1, x2: next - 1, y: line.y - line.dy, dy: -line.dy});
+                }
+
+                left = next + 1;
+                while (left <= line.x2 && !(data[left + lineOffset] === oldColor && maskData[left + lineOffset] !== 0)) {
+                    left++;
+                }
+
                 next = left + 1;
             } while (left <= line.x2);
         }

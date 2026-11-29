@@ -551,6 +551,30 @@ export default class CPSelection {
     }
 
     /**
+     * Flood fill the given document-sized bitmap starting from the given point.
+     *
+     * Partially-selected pixels are filled at full strength, use restoreUnselected() afterwards to blend them.
+     *
+     * @param {(CPColorBmp|CPGreyBmp)} bitmap
+     * @param {int} x
+     * @param {int} y
+     * @param {int} color
+     */
+    floodFill(bitmap, x, y, color) {
+        switch (this._kind) {
+            case KIND_NONE:
+                bitmap.floodFill(x, y, color);
+            break;
+            case KIND_RECT:
+                bitmap.floodFill(x, y, color, this._rect);
+            break;
+            case KIND_MASK:
+                bitmap.floodFill(x, y, color, this._rect, this._mask);
+            break;
+        }
+    }
+
+    /**
      * Erase the selected pixels from the given document-sized bitmap (partially-selected pixels are partially
      * erased). Does nothing if nothing is selected.
      *

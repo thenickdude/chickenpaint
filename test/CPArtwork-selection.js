@@ -453,21 +453,62 @@ describe("CPArtwork", function() {
 			});
 		});
 
-		it("should clip flood fills to the selection", function() {
+		/**
+		 * Select two separate columns which are only connected to each other through unselected pixels:
+		 *
+		 * O.O.
+		 * O.O.
+		 * O.O.
+		 * O.O.
+		 *
+		 * @this {CPArtwork}
+		 */
+		function selectTwoColumns() {
+			this.rectangleSelection(new CPRect(0, 0, 1, 4));
+			this.rectangleSelection(new CPRect(2, 0, 3, 4), CPArtwork.SELECTION_MODE_ADD);
+			assert(this.hasSelection() && !this.isSelectionRectangular());
+		}
+
+		const
+			emptyImage = `
+				....
+				....
+				....
+				....
+			`;
+
+		it("should clip flood fills to a rectangular selection", function() {
 			TestUtil.testLayerPaintOperation({
-				beforeImage: `
-					....
-					....
+				beforeImage: emptyImage,
+				beforeMask,
+				pre: function() {
+					this.rectangleSelection(new CPRect(0, 0, 2, 2));
+					this.setForegroundColor(0xFF0000);
+				},
+				operation: function() {
+					this.floodFill(0, 0);
+				},
+				expectImage: `
+					RR..
+					RR..
 					....
 					....
 				`,
+				select: "image",
+				expectImageToChange: true
+			});
+		});
+
+		it("should clip flood fills to a non-rectangular selection", function() {
+			TestUtil.testLayerPaintOperation({
+				beforeImage: emptyImage,
 				beforeMask,
 				pre: function() {
 					selectLShape.call(this);
 					this.setForegroundColor(0xFF0000);
 				},
 				operation: function() {
-					this.floodFill(3, 3);
+					this.floodFill(0, 0);
 				},
 				expectImage: `
 					RR..
@@ -479,6 +520,97 @@ describe("CPArtwork", function() {
 				expectImageToChange: true,
 				testCompact: true
 			});
+		});
+
+		it("should not let flood fills travel through unselected pixels to reach other parts of the selection", function() {
+			TestUtil.testLayerPaintOperation({
+				beforeImage: emptyImage,
+				beforeMask,
+				pre: function() {
+					selectTwoColumns.call(this);
+					this.setForegroundColor(0xFF0000);
+				},
+				operation: function() {
+					this.floodFill(0, 0);
+				},
+				expectImage: `
+					R...
+					R...
+					R...
+					R...
+				`,
+				select: "image",
+				expectImageToChange: true
+			});
+		});
+
+		it("should let flood fills travel through selected pixels", function() {
+			TestUtil.testLayerPaintOperation({
+				beforeImage: `
+					..X.
+					....
+					....
+					....
+				`,
+				beforeMask,
+				pre: function() {
+					selectTwoColumns.call(this);
+					this.rectangleSelection(new CPRect(0, 3, 3, 4), CPArtwork.SELECTION_MODE_ADD);
+					this.setForegroundColor(0xFF0000);
+				},
+				operation: function() {
+					this.floodFill(0, 0);
+				},
+				expectImage: `
+					R.X.
+					R.R.
+					R.R.
+					RRR.
+				`,
+				select: "image",
+				expectImageToChange: true
+			});
+		});
+
+		it("should not let mask flood fills travel through unselected pixels", function() {
+			TestUtil.testLayerPaintOperation({
+				beforeImage,
+				beforeMask,
+				pre: function() {
+					selectTwoColumns.call(this);
+					this.setForegroundColor(0x000000);
+				},
+				operation: function() {
+					this.floodFill(0, 0);
+				},
+				expectMask: `
+					.OOO
+					.OOO
+					.OOO
+					.OOO
+				`,
+				select: "mask",
+				expectMaskToChange: true
+			});
+		});
+
+		it("should do nothing when flood filling from an unselected pixel", function() {
+			for (let select of ["image", "mask"]) {
+				TestUtil.testLayerPaintOperation({
+					beforeImage: emptyImage,
+					beforeMask,
+					pre: function() {
+						selectLShape.call(this);
+						this.setForegroundColor(0xFF0000);
+					},
+					operation: function() {
+						this.floodFill(3, 3);
+					},
+					select,
+					expectImageToChange: false,
+					expectMaskToChange: false
+				});
+			}
 		});
 	});
 
