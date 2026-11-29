@@ -508,7 +508,15 @@ export default function ChickenPaint(options) {
             CPTransformReject: {
                 action: function () {
                     if (curMode == ChickenPaint.M_TRANSFORM) {
-                        that.artwork.transformAffineAbort();
+                        /*
+                         * Saving is blocked until the user leaves transform mode, so if the abort fails we must still
+                         * let them escape the mode, or they'd never be able to save their drawing.
+                         */
+                        try {
+                            that.artwork.transformAffineAbort();
+                        } catch (e) {
+                            console.error("Failed to abort transform", e);
+                        }
                         setMode(preTransformMode);
                     }
                 },
