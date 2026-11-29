@@ -26,24 +26,6 @@
       </cc:Work>
     </rdf:RDF>
   </metadata>
-  <defs
-     id="defs5423">
-    <pattern
-       patternUnits="userSpaceOnUse"
-       width="175.49957"
-       height="175.49957"
-       patternTransform="translate(-470.30652,194.74991)"
-       id="pattern3425">
-      <rect
-         transform="scale(1,-1)"
-         y="-174.99957"
-         x="0.5"
-         height="174.49957"
-         width="174.49957"
-         id="rect3393"
-         style="fill:#000000;fill-rule:evenodd;stroke:#000000;stroke-width:1px;stroke-linecap:butt;stroke-linejoin:miter;stroke-opacity:1" />
-    </pattern>
-  </defs>
   <sodipodi:namedview
      pagecolor="#ffffff"
      bordercolor="#666666"

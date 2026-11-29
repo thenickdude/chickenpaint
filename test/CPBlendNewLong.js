@@ -8,15 +8,17 @@
  * This takes several minutes. test/CPBlendNew.js runs the same checks on a subset of the layer alphas onto a
  * transparent fusion, so to run just the quick checks:
  *
- *   node_modules/mocha/bin/_mocha test/CPBlendNew.js
+ *   node_modules/.bin/mocha test/CPBlendNew.js
  *
  * Add --grep to limit this file to particular modes, e.g. --grep "CPBlendNewLong.*softLight".
  */
 
 import CPBlend from "../js/engine/CPBlend.js";
-import CPBlendNew from "../js/engine/CPBlendNew.js";
 import {formulaBlendModes, checkLayerAlphaExpressions, BlendFormulaInputs} from "./lib/BlendFormulaCases.js";
 import {isCPBlendNewInstalled} from "./lib/CPBlendNewInstalled.js";
+
+// CPBlendNew.js only exists while a generator change is being evaluated, so it can't be a static import
+const CPBlendNew = isCPBlendNewInstalled() ? (await import("../js/engine/CPBlendNew.js")).default : null;
 
 if (isCPBlendNewInstalled()) {
 	describe("CPBlendNewLong", function () {

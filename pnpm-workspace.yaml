@@ -1,0 +1,5 @@
+minimumReleaseAge: 43200
+
+allowBuilds:
+  canvas: true
+  core-js: false

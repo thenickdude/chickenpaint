@@ -43,17 +43,24 @@ You can try it without an account [on the ChickenPaint Integration Example page]
 which shows how ChickenPaint can be fetched using NPM and loaded into your page.
 
 ## Building
-Building ChickenPaint requires [Node](https://nodejs.org/en/) to be installed (I'm using v10 LTS) along with GNU Make.
+Building ChickenPaint requires [Node](https://nodejs.org/en/) v20.19 / v22.12 or newer (I'm using v26 LTS) along with 
+GNU Make.
 
-In the root of ChickenPaint, run `npm ci` to install required dependencies. 
+In the root of ChickenPaint, run `pnpm install` (or `npm ci`) to install required dependencies.
 
-One of the development dependencies is `node-canvas`, which has some required system packages like `libcairo2`. 
-[Check out the full list of packages on their site](https://github.com/Automattic/node-canvas). You'll need to install 
-these for `npm ci` to succeed.
+One of the development dependencies is `node-canvas`, which ships prebuilt binaries for common platforms. If there's no 
+prebuilt binary for yours it'll be built from source, which needs some system packages like `libcairo2`. 
+[Check out the full list of packages on their site](https://github.com/Automattic/node-canvas).
 
 Then run `make all` to build ChickenPaint.
 The resulting `chickenpaint.js` file will be written to `resources/js`, and `chickenpaint.css` will be written to `resources/css`.
 You can use `make min` to build a minified version.
+
+The browser bundle is transpiled with Babel (via `babelify`). Everything that runs under Node, like the tests and code 
+generators, is plain ES modules and runs without transpiling.
+
+## Running tests
+Run `pnpm test` (or `npm test`) to run the unit tests with Mocha.
 
 ## Running locally
 Run `npm start` to start a local webserver for testing. Open the resulting link in your browser and the `example/index.html` 

@@ -1,4 +1,4 @@
-.PHONY: test blending-bench blending-test dist all min tools
+.PHONY: test blending-bench blending-test dist all min tools icon-font
 
 ENGINE_SOURCE = js/engine/* js/util/*
 
@@ -46,6 +46,8 @@ TOOLBAR_ICONS = \
 
 ICON_DARK_COLOUR = \#333
 ICON_LIGHT_COLOUR = \#e3e3e3
+
+FONT_SOURCE := resources/fonts/chickenpaint-symbols-source
 
 OSASCRIPT := $(shell command -v osascript 2> /dev/null)
 
@@ -136,8 +138,12 @@ js/engine/CPBlend.js : codegenerator/BlendGenerator.js
 js/engine/CPBlendNew.js : codegenerator/BlendGenerator.js
 	node codegenerator/BlendGenerator.js > $@
 
+icon-font :
+	node lib/build-icon-font.js $(FONT_SOURCE)/ChickenPaint\ Symbols.json resources/fonts
+
 clean :
 	rm -f resources/css/chickenpaint.css resources/js/chickenpaint{.js,.js.map} resources/js/chickenpaint.min{.js,.js.map}
 	rm -f test/blending_bench/blending_test.js test/blending_bench/blending.js test/integration_test/integration.js js/engine/CPBlend.js js/engine/CPBlendNew.js
+	rm -f resources/fonts/ChickenPaint-Symbols.{scss,ttf,woff,woff2,eot}
 	rm -f chickenpaint.zip
 	rm -rf resources/gfx/icons-source/dark resources/gfx/icons-source/light

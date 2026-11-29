@@ -15,7 +15,6 @@
  */
 
 import CPBlend from "../js/engine/CPBlend.js";
-import CPBlendNew from "../js/engine/CPBlendNew.js";
 import {
 	generatedBlendFunctionNames, describeBlendFunction, BlendFunctionInputs, assertSameBytes, EDGE_CASE_VALUES
 } from "./lib/BlendFunctionCases.js";
@@ -26,6 +25,9 @@ import assert from "assert";
 import {execFileSync} from "child_process";
 import {readFileSync} from "fs";
 import path from "path";
+
+// CPBlendNew.js only exists while a generator change is being evaluated, so it can't be a static import
+const CPBlendNew = isCPBlendNewInstalled() ? (await import("../js/engine/CPBlendNew.js")).default : null;
 
 const
 	// Must be at least 9^4 pixels so that every combination of edge-case values fits
