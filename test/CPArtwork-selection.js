@@ -1073,6 +1073,419 @@ describe("CPArtwork", function() {
 			assert(artwork.getSelectionRect().equals(new CPRect(4, 2, 8, 10)), JSON.stringify(artwork.getSelectionRect()));
 		});
 
+		describe("resuming a committed affine transform", function() {
+			const
+				selectRect = new CPRect(3, 3, 9, 9);
+
+			/**
+			 * Fill with a pattern which is different in every pixel, so that any misplaced or leftover pixels show up.
+			 *
+			 * @param {CPColorBmp} image
+			 */
+			function fillPattern(image) {
+				for (let y = 0; y < image.height; y++) {
+					for (let x = 0; x < image.width; x++) {
+						let
+							index = image.offsetOfPixel(x, y);
+
+						image.data[index + CPColorBmp.RED_BYTE_OFFSET] = x * 20;
+						image.data[index + CPColorBmp.GREEN_BYTE_OFFSET] = y * 20;
+						image.data[index + CPColorBmp.BLUE_BYTE_OFFSET] = 0x80;
+						image.data[index + CPColorBmp.ALPHA_BYTE_OFFSET] = 0xFF;
+					}
+				}
+			}
+
+			function makeArtwork() {
+				let
+					artwork = new CPArtwork(12, 12);
+
+				artwork.addLayer("layer");
+				fillPattern(artwork.getActiveLayer().image);
+
+				artwork.rectangleSelection(selectRect);
+				artwork.setTransformInterpolation("smooth");
+
+				return artwork;
+			}
+
+			function rotation(degrees) {
+				let
+					transform = new CPTransform();
+
+				transform.rotateAroundPoint(degrees * Math.PI / 180, 6, 6);
+
+				return transform;
+			}
+
+			function translation(x, y) {
+				let
+					transform = new CPTransform();
+
+				transform.translate(x, y);
+
+				return transform;
+			}
+
+			/**
+			 * Begin a transform, apply the given transform on top of whatever transform it starts with, and commit it.
+			 *
+			 * @param {CPArtwork} artwork
+			 * @param {CPTransform} extra
+			 * @returns {CPTransform} The transform that the operation started with
+			 */
+			function transformFurther(artwork, extra) {
+				let
+					initial = artwork.transformAffineBegin(),
+					transform = extra.clone();
+
+				assert(initial);
+
+				transform.multiply(initial.transform);
+
+				artwork.transformAffineAmend(transform);
+				artwork.transformAffineFinish();
+
+				return initial.transform;
+			}
+
+			function assertSameDocument(a, b) {
+				assert(a.getActiveLayer().image.equals(b.getActiveLayer().image), TestUtil.colorBitmapAsString(a.getActiveLayer().image));
+				assert.strictEqual(selectionAsString(a), selectionAsString(b));
+			}
+
+			it("should give the same result as doing both transforms at once, without leaving slivers behind", function() {
+				let
+					twice = makeArtwork(),
+					once = makeArtwork(),
+					original = twice.getActiveLayer().image.clone();
+
+				transformFurther(twice, rotation(30));
+
+				let
+					resumedFrom = transformFurther(twice, rotation(15));
+
+				// We should have resumed from the first transform
+				assert.deepStrictEqual(resumedFrom.m, rotation(30).m);
+
+				transformFurther(once, rotation(45));
+
+				assertSameDocument(twice, once);
+
+				// Both transforms are a single undo step
+				twice.undo();
+				assert(twice.getActiveLayer().image.equals(original));
+				assert(twice.isSelectionRectangular() && twice.getSelectionRect().equals(selectRect));
+			});
+
+			it("should resume a transform on a new document's background layer", function() {
+				// The background layer is made active without setActiveLayer(), which once left the mask editing
+				// mode as false where setActiveLayer() would have set it to null, so the resume check failed
+				let
+					artwork = new CPArtwork(12, 12);
+
+				artwork.addBackgroundLayer();
+				fillPattern(artwork.getActiveLayer().image);
+
+				let
+					original = artwork.getActiveLayer().image.clone();
+
+				artwork.rectangleSelection(selectRect);
+				artwork.setTransformInterpolation("smooth");
+
+				transformFurther(artwork, rotation(30));
+				assert.deepStrictEqual(transformFurther(artwork, rotation(-30)).m, rotation(30).m);
+
+				// Rotating back to where we started should restore every pixel
+				assert(artwork.getActiveLayer().image.equals(original));
+			});
+
+			describe("with a soft-edged selection", function() {
+				/**
+				 * Moving pixels with a soft-edged selection always leaves some damage behind along the edge of the
+				 * selection, even if the pixels end up back where they started (Photoshop does the same).
+				 * Resuming a transform must never add to that damage: the result after any number of resumed
+				 * transforms should be exactly the same as for a single transform that ends at the same matrix.
+				 */
+				function makeSoftArtwork() {
+					let
+						artwork = new CPArtwork(40, 40);
+
+					artwork.addBackgroundLayer();
+					fillPattern(artwork.getActiveLayer().image);
+
+					artwork.lassoSelection([{x: 8, y: 9}, {x: 30, y: 6}, {x: 32, y: 31}, {x: 10, y: 28}], CPArtwork.SELECTION_MODE_REPLACE, 2);
+					assert(artwork.hasSelection() && !artwork.isSelectionRectangular());
+
+					artwork.setTransformInterpolation("smooth");
+
+					return artwork;
+				}
+
+				function rotationAbout20(degrees) {
+					let
+						transform = new CPTransform();
+
+					transform.rotateAroundPoint(degrees * Math.PI / 180, 20, 20);
+
+					return transform;
+				}
+
+				/**
+				 * Transform in a single operation, amending it through each of the given transforms in turn.
+				 */
+				function transformInOneGo(artwork, transforms) {
+					assert(artwork.transformAffineBegin());
+					transforms.forEach(transform => artwork.transformAffineAmend(transform));
+					artwork.transformAffineFinish();
+				}
+
+				/**
+				 * Transform by each of the given transforms in turn, committing and resuming each time.
+				 *
+				 * @param {function} [between] - Called between commits
+				 */
+				function transformResumingEachTime(artwork, transforms, between = () => {}) {
+					transforms.forEach((transform, index) => {
+						let
+							initial = artwork.transformAffineBegin();
+
+						assert.deepStrictEqual(initial.transform.m, index === 0 ? new CPTransform().m : transforms[index - 1].m);
+
+						artwork.transformAffineAmend(transform);
+						artwork.transformAffineFinish();
+
+						between();
+					});
+				}
+
+				const
+					steps = [
+						rotationAbout20(20),
+						translation(15, 0),
+						rotationAbout20(-35),
+						translation(-1, 2),
+						new CPTransform()
+					];
+
+				it("should not accumulate damage when transforms are resumed repeatedly", function() {
+					let
+						resumed = makeSoftArtwork(),
+						single = makeSoftArtwork();
+
+					transformResumingEachTime(resumed, steps);
+					transformInOneGo(single, steps);
+
+					assertSameDocument(resumed, single);
+				});
+
+				it("should not accumulate damage when resuming after undoing a later operation", function() {
+					let
+						resumed = makeSoftArtwork(),
+						single = makeSoftArtwork();
+
+					// Doing something else compacts the transform's undo data, which must be rebuilt on resume
+					transformResumingEachTime(resumed, steps, () => {
+						resumed.setForegroundColor(0xFF00FF00);
+						resumed.floodFill(0, 0);
+						resumed.undo();
+					});
+					transformInOneGo(single, steps);
+
+					assertSameDocument(resumed, single);
+				});
+
+				it("should restore the original document when the resumed transforms are undone", function() {
+					let
+						artwork = makeSoftArtwork(),
+						original = artwork.getActiveLayer().image.clone(),
+						originalSelection = selectionAsString(artwork);
+
+					transformResumingEachTime(artwork, steps);
+
+					artwork.undo();
+
+					assert(artwork.getActiveLayer().image.equals(original));
+					assert.strictEqual(selectionAsString(artwork), originalSelection);
+				});
+			});
+
+			it("should return to the committed transform when the resumed transform is aborted", function() {
+				let
+					artwork = makeArtwork(),
+					expected = makeArtwork(),
+					original = artwork.getActiveLayer().image.clone();
+
+				transformFurther(artwork, rotation(30));
+				transformFurther(expected, rotation(30));
+
+				let
+					initial = artwork.transformAffineBegin(),
+					transform = rotation(15);
+
+				transform.multiply(initial.transform);
+				artwork.setTransformInterpolation("sharp");
+				artwork.transformAffineAmend(transform);
+				artwork.transformAffineAbort();
+
+				assertSameDocument(artwork, expected);
+
+				// The committed transform is still on the undo stack
+				artwork.undo();
+				assert(artwork.getActiveLayer().image.equals(original));
+				assert(artwork.getSelectionRect().equals(selectRect));
+
+				artwork.redo();
+				assertSameDocument(artwork, expected);
+			});
+
+			it("should not resume the transform of a different layer", function() {
+				let
+					artwork = makeArtwork(),
+					firstLayer = artwork.getActiveLayer();
+
+				artwork.addLayer("second");
+				fillPattern(artwork.getActiveLayer().image);
+
+				let
+					secondLayer = artwork.getActiveLayer(),
+					secondImage = secondLayer.image.clone();
+
+				artwork.setActiveLayer(firstLayer, false);
+				transformFurther(artwork, rotation(30));
+
+				// Switching layers isn't an undoable action, so the transform is still on top of the undo stack
+				artwork.setActiveLayer(secondLayer, false);
+				assert.deepStrictEqual(artwork.transformAffineBegin().transform.m, new CPTransform().m);
+				artwork.transformAffineAbort();
+				assert(secondLayer.image.equals(secondImage));
+
+				// But we can switch back to resume it
+				artwork.setActiveLayer(firstLayer, false);
+				assert.deepStrictEqual(artwork.transformAffineBegin().transform.m, rotation(30).m);
+				artwork.transformAffineAbort();
+			});
+
+			it("should not resume a transform once something else has been done", function() {
+				let
+					artwork = makeArtwork();
+
+				transformFurther(artwork, rotation(30));
+
+				artwork.rectangleSelection(new CPRect(0, 0, 4, 4));
+
+				assert.deepStrictEqual(artwork.transformAffineBegin().transform.m, new CPTransform().m);
+				artwork.transformAffineAbort();
+			});
+
+			it("should resume a transform again once the operations done after it have been undone", function() {
+				let
+					artwork = makeArtwork(),
+					expected = makeArtwork();
+
+				transformFurther(artwork, rotation(30));
+
+				// This compacts the transform's undo data, which must be rebuilt when we resume it
+				artwork.rectangleSelection(new CPRect(0, 0, 4, 4));
+				artwork.setForegroundColor(0xFF00FF00);
+				artwork.floodFill(1, 1);
+
+				artwork.undo();
+				artwork.undo();
+
+				assert.deepStrictEqual(transformFurther(artwork, rotation(15)).m, rotation(30).m);
+				transformFurther(expected, rotation(45));
+
+				assertSameDocument(artwork, expected);
+			});
+
+			it("should leave the redo stack intact when a resumed transform is aborted", function() {
+				let
+					artwork = makeArtwork(),
+					original = artwork.getActiveLayer().image.clone();
+
+				transformFurther(artwork, rotation(30));
+
+				let
+					transformed = artwork.getActiveLayer().image.clone(),
+					transformedSelection = selectionAsString(artwork);
+
+				artwork.rectangleSelection(new CPRect(0, 0, 4, 4));
+
+				let
+					laterSelection = selectionAsString(artwork);
+
+				artwork.undo();
+
+				let
+					initial = artwork.transformAffineBegin(),
+					transform = rotation(15);
+
+				transform.multiply(initial.transform);
+				artwork.transformAffineAmend(transform);
+				artwork.transformAffineAbort();
+
+				assert(artwork.getActiveLayer().image.equals(transformed));
+				assert.strictEqual(selectionAsString(artwork), transformedSelection);
+
+				artwork.redo();
+				assert.strictEqual(selectionAsString(artwork), laterSelection);
+
+				artwork.undo();
+				artwork.undo();
+				assert(artwork.getActiveLayer().image.equals(original));
+				assert(artwork.getSelectionRect().equals(selectRect));
+			});
+
+			it("should discard the redo stack when a resumed transform is amended and finished", function() {
+				let
+					artwork = makeArtwork();
+
+				transformFurther(artwork, rotation(30));
+				artwork.rectangleSelection(new CPRect(0, 0, 4, 4));
+				artwork.undo();
+				assert(artwork.isRedoAllowed());
+
+				transformFurther(artwork, rotation(15));
+
+				// The later operation was done to the old result, so it can't be redone on top of the new one
+				assert(!artwork.isRedoAllowed());
+			});
+
+			it("should be able to bring back pixels that were moved off the canvas, after undoing a later operation", function() {
+				let
+					artwork = makeArtwork(),
+					expected = makeArtwork();
+
+				transformFurther(artwork, translation(20, 0));
+
+				artwork.rectangleSelection(new CPRect(0, 0, 4, 4));
+				artwork.undo();
+
+				transformFurther(artwork, translation(-18, 1));
+				transformFurther(expected, translation(2, 1));
+
+				assertSameDocument(artwork, expected);
+			});
+
+			it("should be able to bring back pixels that were moved completely off the canvas", function() {
+				let
+					artwork = makeArtwork(),
+					expected = makeArtwork();
+
+				transformFurther(artwork, translation(20, 0));
+
+				// Everything we moved is gone, and so is the selection
+				assert(!artwork.hasSelection());
+				assert.strictEqual(artwork.getActiveLayer().image.getPixel(6, 6) >>> 24, 0);
+
+				transformFurther(artwork, translation(-18, 1));
+				transformFurther(expected, translation(2, 1));
+
+				assertSameDocument(artwork, expected);
+			});
+		});
+
 		it("should not accumulate soft selection edges on a layer mask when an affine transform is amended", function() {
 			function makeArtwork() {
 				let

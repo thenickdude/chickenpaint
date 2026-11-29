@@ -227,6 +227,15 @@ export default function CPArtwork(_width, _height) {
         previewOperation = null,
 
         /**
+         * When the affine transform in previewOperation was resumed from the top of the undo stack (rather than
+         * started fresh), the transform and interpolation it had been committed with, so we can return to them if
+         * the resumed transform is aborted. Otherwise null.
+         *
+         * @type {?{transform: CPTransform, interpolation: string}}
+         */
+        resumedTransformCommitted = null,
+
+        /**
          * @type {?CPClip}
          */
         clipboard = null,
@@ -1085,8 +1094,11 @@ export default function CPArtwork(_width, _height) {
      */
     this.setActiveLayer = function(newLayer, selectMask) {
         if (newLayer) {
-	        // Ensure the mask really exists if we ask to select it
-	        selectMask = newLayer.mask && selectMask;
+	        /*
+	         * Ensure the mask really exists if we ask to select it. Make sure this is a boolean, since we use it as
+	         * the new maskEditingMode, which others compare against.
+	         */
+	        selectMask = !!(newLayer.mask && selectMask);
 	
 	        let
 		        editingModeChanged = selectMask != maskEditingMode;
@@ -1831,7 +1843,16 @@ export default function CPArtwork(_width, _height) {
      */
     this.transformAffineAbort = function() {
         if (previewOperation instanceof CPActionAffineTransformSelection) {
-            previewOperation.undo();
+            if (resumedTransformCommitted) {
+                // Go back to the transform that was already committed, and put it back on the undo stack
+                previewOperation.setInterpolation(resumedTransformCommitted.interpolation);
+                previewOperation.amend(resumedTransformCommitted.transform);
+
+                undoList.push(previewOperation);
+                resumedTransformCommitted = null;
+            } else {
+                previewOperation.undo();
+            }
             previewOperation = null;
             endPaintingInteraction(true);
         }
@@ -1842,37 +1863,58 @@ export default function CPArtwork(_width, _height) {
      * You can update the transform by calling transformAffineAmend().
      * 
      * You must call transformAffineFinish() or transformAffineAbort() to finish the transformation.
-     * 
+     *
+     * If the most recent undoable action was an affine transform of the current layer, that transform is resumed
+     * instead, so the returned transform will be the one it was committed with. Finishing it replaces that undo step,
+     * and aborting it returns to the committed transform.
+     *
      * Returns null if the current selection/layer doesn't contain any non-transparent pixels, and doesn't start
      * transforming.
      */
     this.transformAffineBegin = function() {
-        // Are we already transforming? Continue that instead
-        if (previewOperation instanceof CPActionAffineTransformSelection) {
-            return {transform: previewOperation.getTransform(), rect: previewOperation.getInitialTransformRect(), selection: previewOperation.getInitialSelectionRect()};
+        // If we're already transforming, we'll fall through to continue that instead
+        if (!(previewOperation instanceof CPActionAffineTransformSelection)) {
+            let
+                activeOp = getActiveOperation();
+
+            /*
+             * If the last thing the user did was an affine transform of this same layer, resume that transform instead
+             * of starting a new one. This way the pixels are transformed again from their original state, rather than
+             * lifting the already-transformed pixels back out of the layer (which would leave semi-transparent slivers
+             * behind along a soft selection edge, and blur the image a little more with each transform).
+             *
+             * Because it's still the top of the undo stack, neither the layer contents nor the selection have changed
+             * since (all such changes are undoable). Switching layers isn't undoable though, so check for that.
+             */
+            if (activeOp instanceof CPActionAffineTransformSelection && activeOp.layer === curLayer && activeOp.fromMaskMode === maskEditingMode) {
+                undoList.pop();
+
+                resumedTransformCommitted = {transform: activeOp.getTransform(), interpolation: activeOp.interpolation};
+
+                activeOp.setInterpolation(transformInterpolation);
+
+                previewOperation = activeOp;
+            } else {
+                /* If we introduce other previewOperations, we might want to check we aren't overwriting them here...
+                 * Though probably ChickenPaint's global exclusive mode will enforce this for us.
+                 *
+                 * No need for an initial .redo() since the transform is the identity.
+                 */
+                let
+                    operation = new CPActionAffineTransformSelection(new CPTransform(), transformInterpolation);
+
+                if (operation.getInitialTransformRect().isEmpty()) {
+                    // Tried to transform a selection which contained no pixels
+                    return null;
+                }
+
+                previewOperation = operation;
+            }
+
+            beginPaintingInteraction();
         }
 
-        let
-            initialTransform = new CPTransform(),
-            operation;
-
-        /* If we introduce other previewOperations, we might want to check we aren't overwriting them here...
-         * Though probably ChickenPaint's global exclusive mode will enforce this for us.
-         */
-        operation = new CPActionAffineTransformSelection(initialTransform, transformInterpolation);
-
-        if (operation.getInitialTransformRect().isEmpty()) {
-            // Tried to transform a selection which contained no pixels
-            return null;
-        }
-            
-        previewOperation = operation;
-        
-        // No need for an initial .redo() since the transform is the identity
-        
-        beginPaintingInteraction();
-
-        return {transform: initialTransform, rect: operation.getInitialTransformRect(), selection: operation.getInitialSelectionRect()};
+        return {transform: previewOperation.getTransform(), rect: previewOperation.getInitialTransformRect(), selection: previewOperation.getInitialSelectionRect()};
     };
 
 	/**
@@ -1882,6 +1924,7 @@ export default function CPArtwork(_width, _height) {
         if (previewOperation instanceof CPActionAffineTransformSelection) {
             addUndo(previewOperation);
             previewOperation = null;
+            resumedTransformCommitted = null;
             endPaintingInteraction(true);
         }
     };
