@@ -1005,6 +1005,74 @@ describe("CPArtwork", function() {
 			assert.strictEqual(selectionAsString(artwork), expectSelection);
 		});
 
+		it("should turn a rectangular selection into a diamond-shaped mask when rotating it 45 degrees", function() {
+			let
+				artwork = new CPArtwork(12, 12);
+
+			artwork.addLayer("layer");
+
+			let
+				layer = artwork.getActiveLayer(),
+				selectRect = new CPRect(3, 3, 9, 9),
+				transform = new CPTransform();
+
+			layer.image.clearAll(0xFFFF0000);
+
+			let
+				before = layer.image.clone();
+
+			artwork.rectangleSelection(selectRect);
+
+			transform.rotateAroundPoint(Math.PI / 4, 6, 6);
+
+			artwork.setTransformInterpolation("sharp");
+			assert(artwork.transformAffineBegin());
+			artwork.transformAffineAmend(transform);
+			artwork.transformAffineFinish();
+
+			assert(artwork.hasSelection() && !artwork.isSelectionRectangular());
+
+			// The diamond's points stick out past the original square, but its corners are left unselected
+			assert.strictEqual(artwork.getSelectionValue(6, 6), 255);
+			assert.strictEqual(artwork.getSelectionValue(6, 2), 255);
+			assert.strictEqual(artwork.getSelectionValue(2, 6), 255);
+			assert.strictEqual(artwork.getSelectionValue(3, 3), 0);
+			assert.strictEqual(artwork.getSelectionValue(8, 8), 0);
+
+			let
+				selectionBounds = artwork.getSelectionRect();
+
+			assert(selectionBounds.left < 3 && selectionBounds.top < 3 && selectionBounds.right > 9 && selectionBounds.bottom > 9);
+
+			artwork.undo();
+			assert(layer.image.equals(before));
+			assert(artwork.isSelectionRectangular());
+			assert(artwork.getSelectionRect().equals(selectRect));
+		});
+
+		it("should keep a rectangular selection rectangular when rotating it 90 degrees", function() {
+			let
+				artwork = new CPArtwork(12, 12);
+
+			artwork.addLayer("layer");
+			artwork.getActiveLayer().image.clearAll(0xFFFF0000);
+
+			let
+				transform = new CPTransform();
+
+			artwork.rectangleSelection(new CPRect(2, 4, 10, 8));
+
+			transform.rotateAroundPoint(Math.PI / 2, 6, 6);
+
+			artwork.setTransformInterpolation("sharp");
+			assert(artwork.transformAffineBegin());
+			artwork.transformAffineAmend(transform);
+			artwork.transformAffineFinish();
+
+			assert(artwork.isSelectionRectangular());
+			assert(artwork.getSelectionRect().equals(new CPRect(4, 2, 8, 10)), JSON.stringify(artwork.getSelectionRect()));
+		});
+
 		it("should not accumulate soft selection edges on a layer mask when an affine transform is amended", function() {
 			function makeArtwork() {
 				let

@@ -3448,27 +3448,18 @@ export default function CPArtwork(_width, _height) {
     
             invalidateLayer(this.movingLayers.map(layerInfo => layerInfo.layer), invalidateRect, true, true);
 
-            if (this.isMaskSelection) {
-                // Transform the selection mask along with the pixels
+            if (!this.fromSelection.isEmpty()) {
+                /*
+                 * Transform the selection along with the pixels. A rectangular selection becomes a mask in the shape
+                 * of the transformed rectangle (e.g. a diamond when rotated), or stays a rectangle if the transform
+                 * maps it exactly onto one.
+                 */
                 let
                     toSelection = this.getFromSelection();
 
                 toSelection.transform(this.affineTransform, this.interpolation == "smooth");
 
                 curSelection.setTo(toSelection);
-                callListenersSelectionChange();
-            } else if (!this.fromSelection.isEmpty()) {
-                // Transform the selection rect to enclose the transformed selection
-                let
-                    toSelectionPoints = this.fromSelection.toPoints(),
-                    toSelectionRect;
-    
-                this.affineTransform.transformPoints(toSelectionPoints);
-
-                toSelectionRect = CPRect.createBoundingBox(toSelectionPoints);
-                toSelectionRect.roundNearest();
-
-                that._setSelectionRect(toSelectionRect);
                 callListenersSelectionChange();
             }
 
