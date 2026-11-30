@@ -1248,11 +1248,12 @@ export default function CPCanvas(controller) {
 
         function finish() {
             let
-                shape = points;
+                shape = points,
+                options = controller.getSelectionOptions();
 
             reset();
 
-            artwork.lassoSelection(shape, selectMode, controller.getSelectionOptions().feather);
+            artwork.lassoSelection(shape, selectMode, options.feather, options.lassoAntialias);
 
             that.repaintAll();
         }

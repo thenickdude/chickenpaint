@@ -324,16 +324,17 @@ export default class CPSelection {
     }
 
     /**
-     * Combine a polygon into the selection (rasterized with antialiasing).
+     * Combine a polygon into the selection.
      *
      * @param {{x: number, y: number}[]} points - Polygon vertices in document coordinates
      * @param {int} mode - A CPSelection.MODE_* constant
      * @param {number} [feather=0] - Feather radius in pixels
+     * @param {boolean} [antialias=true] - False to select each pixel either fully or not at all
      */
-    combinePolygon(points, mode, feather = 0) {
+    combinePolygon(points, mode, feather = 0, antialias = true) {
         let
             shape = new CPGreyBmp(this._width, this._height, 8),
-            bounds = CPSelection.rasterizePolygon(points, shape);
+            bounds = CPSelection.rasterizePolygon(points, shape, antialias);
 
         this.combineShape(shape, bounds, mode, feather);
     }
@@ -1171,13 +1172,15 @@ export default class CPSelection {
     }
 
     /**
-     * Rasterize the given polygon (with antialiasing) into the given mask with value 255.
+     * Rasterize the given polygon into the given mask with value 255.
      *
      * @param {{x: number, y: number}[]} points
      * @param {CPGreyBmp} shape - Mask to draw into (assumed to be blank)
+     * @param {boolean} [antialias=true] - False to produce a hard-edged mask (only 0 or 255), where pixels at least
+     * half-covered by the polygon are selected
      * @returns {CPRect} The bounds of the area that was drawn
      */
-    static rasterizePolygon(points, shape) {
+    static rasterizePolygon(points, shape, antialias = true) {
         if (points.length < 3) {
             return new CPRect(0, 0, 0, 0);
         }
@@ -1206,9 +1209,18 @@ export default class CPSelection {
             imageData = context.getImageData(0, 0, bounds.getWidth(), bounds.getHeight()),
             srcIndex = CPColorBmp.ALPHA_BYTE_OFFSET;
 
-        for (let y = bounds.top; y < bounds.bottom; y++) {
-            for (let x = bounds.left, dstIndex = shape.offsetOfPixel(x, y); x < bounds.right; x++, dstIndex++, srcIndex += CPColorBmp.BYTES_PER_PIXEL) {
-                shape.data[dstIndex] = imageData.data[srcIndex];
+        if (antialias) {
+            for (let y = bounds.top; y < bounds.bottom; y++) {
+                for (let x = bounds.left, dstIndex = shape.offsetOfPixel(x, y); x < bounds.right; x++, dstIndex++, srcIndex += CPColorBmp.BYTES_PER_PIXEL) {
+                    shape.data[dstIndex] = imageData.data[srcIndex];
+                }
+            }
+        } else {
+            for (let y = bounds.top; y < bounds.bottom; y++) {
+                for (let x = bounds.left, dstIndex = shape.offsetOfPixel(x, y); x < bounds.right; x++, dstIndex++, srcIndex += CPColorBmp.BYTES_PER_PIXEL) {
+                    // Threshold coverage at 50%: alpha >> 7 is 0 or 1
+                    shape.data[dstIndex] = (imageData.data[srcIndex] >> 7) * 255;
+                }
             }
         }
 

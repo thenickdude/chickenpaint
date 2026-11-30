@@ -236,6 +236,31 @@ describe("CPSelection", function() {
 
 			assert(edge > 64 && edge < 192, "Edge pixel should be about half selected, was " + edge);
 		});
+
+		it("should produce hard edges when antialiasing is disabled", function() {
+			let
+				selection = new CPSelection(10, 10);
+
+			selection.combinePolygon([{x: 0, y: 0}, {x: 10, y: 0}, {x: 0, y: 10}], CPSelection.MODE_REPLACE, 0, false);
+
+			assert(selection.isMask());
+
+			for (let y = 0; y < 10; y++) {
+				for (let x = 0; x < 10; x++) {
+					let
+						value = selection.getValue(x, y);
+
+					assert(value === 0 || value === 255, "Pixel " + x + "," + y + " should be fully selected or not at all, was " + value);
+
+					// Pixels clearly inside/outside the diagonal edge
+					if (x + y <= 8) {
+						assert.strictEqual(value, 255);
+					} else if (x + y >= 10) {
+						assert.strictEqual(value, 0);
+					}
+				}
+			}
+		});
 	});
 
 	describe("#createColorRangeShape", function() {

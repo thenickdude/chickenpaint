@@ -1706,15 +1706,16 @@ export default function CPArtwork(_width, _height) {
      * @param {{x: number, y: number}[]} points - Vertices of the selection polygon in document coordinates
      * @param {int} [mode=SELECTION_MODE_REPLACE] - A SELECTION_MODE_* constant
      * @param {number} [feather=0] - Radius in pixels to soften the edges of the shape by
+     * @param {boolean} [antialias=true] - False to select each pixel either fully or not at all
      */
-    this.lassoSelection = function(points, mode = CPArtwork.SELECTION_MODE_REPLACE, feather = 0) {
+    this.lassoSelection = function(points, mode = CPArtwork.SELECTION_MODE_REPLACE, feather = 0, antialias = true) {
         modifySelection(() => {
             if (points.length < 3) {
                 if (mode === CPArtwork.SELECTION_MODE_REPLACE) {
                     curSelection.clearSelection();
                 }
             } else {
-                curSelection.combinePolygon(points, mode, feather);
+                curSelection.combinePolygon(points, mode, feather, antialias);
             }
         });
     };
