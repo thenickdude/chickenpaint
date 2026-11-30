@@ -10,7 +10,7 @@ RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-ins
     make \
     git \
     curl wget xz-utils \
-    imagemagick librsvg2-bin optipng cairosvg \
+    imagemagick librsvg2-bin optipng cairosvg zopfli \
   && rm -rf /var/lib/apt/lists/*
 
 # Ubuntu's own nodejs package is too old (Mocha needs Node 20.19+), so install an official Node LTS build

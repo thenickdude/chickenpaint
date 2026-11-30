@@ -1,4 +1,4 @@
-.PHONY: test blending-bench blending-test dist all min tools icon-font
+.PHONY: test blending-bench blending-test dist all min min-gz tools icon-font
 
 ENGINE_SOURCE = js/engine/* js/util/*
 
@@ -57,13 +57,15 @@ all : resources/css/chickenpaint.css resources/js/chickenpaint.js \
 	resources/gfx/icons-dark-32.png resources/gfx/icons-dark-64.png \
 	resources/gfx/icons-light-32.png resources/gfx/icons-light-64.png
 
-dist: all min chickenpaint.zip
+dist: all min min-gz chickenpaint.zip
 
 ifdef OSASCRIPT
 	osascript -e 'display notification "Build successful" with title "ChickenPaint build complete"'
 endif
 
 min : resources/js/chickenpaint.min.js
+
+min-gz : resources/js/chickenpaint.min.js.gz
 
 chickenpaint.zip: resources/css/chickenpaint.css resources/js/chickenpaint.js resources/js/chickenpaint.min.js resources/js/chickenpaint.min.js.map js/engine/CPBlend.js
 	rm -f $@
@@ -80,6 +82,12 @@ resources/css/chickenpaint.css : resources/css/chickenpaint.scss resources/fonts
 resources/js/chickenpaint.min.js resources/js/chickenpaint.min.js.map : resources/js/chickenpaint.js
 	cd resources/js && ../../node_modules/.bin/uglifyjs --compress --mangle \
 		--source-map "content='chickenpaint.js.map',filename='chickenpaint.min.js.map',url='chickenpaint.min.js.map',root='./'" --output chickenpaint.min.js -- chickenpaint.js
+
+# Pre-compressed copy for servers which can serve .gz files directly (e.g. nginx gzip_static).
+%.gz : %
+	zopfli -c $< > $@.tmp 2> /dev/null \
+		|| { echo "Zopfli unavailable, fallback to gzip"; gzip -9 -n -c $< > $@.tmp; }
+	mv $@.tmp $@
 
 resources/js/chickenpaint.js : js/engine/* js/gui/* js/util/* js/languages/* js/ChickenPaint.js js/engine/CPBlend.js lib/*
 	mkdir -p resources/js
@@ -142,7 +150,7 @@ icon-font :
 	node lib/build-icon-font.js $(FONT_SOURCE)/ChickenPaint\ Symbols.json resources/fonts
 
 clean :
-	rm -f resources/css/chickenpaint.css resources/js/chickenpaint{.js,.js.map} resources/js/chickenpaint.min{.js,.js.map}
+	rm -f resources/css/chickenpaint.css resources/js/chickenpaint.*
 	rm -f test/blending_bench/blending_test.js test/blending_bench/blending.js test/integration_test/integration.js js/engine/CPBlend.js js/engine/CPBlendNew.js
 	rm -f resources/fonts/ChickenPaint-Symbols.{scss,ttf,woff,woff2,eot}
 	rm -f chickenpaint.zip
