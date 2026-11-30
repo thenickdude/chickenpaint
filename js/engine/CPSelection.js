@@ -1228,70 +1228,169 @@ export default class CPSelection {
     }
 
     /**
-     * Build a hard-edged shape mask that selects the pixels of the image which are similar in color to the pixel at
-     * the given position.
+     * Measure how far each pixel of a color image is from matching the pixel at (x, y), for the magic wand. This
+     * follows Photoshop's magic wand.
      *
-     * Colors are compared using premultiplied alpha, so all fully-transparent pixels are considered identical.
+     * When the clicked pixel is visible (alpha > 0), the color distance D is computed from the straight (not
+     * premultiplied) RGB values, with d being the per-channel difference (pixel - clicked):
+     *
+     *     D = max(0, dR, dG, dB) - min(0, dR, dG, dB)
+     *
+     * i.e. the largest of |dR|, |dG|, |dB| and the pairwise differences between them. Channels that move in the same
+     * direction count once, so a brightness change of k (all channels +k) has D = k. Channels that move in opposite
+     * directions add up, so shifts in hue or saturation count for more, e.g. red +20 and blue -20 has D = 40. Alpha
+     * plays no part, except that fully transparent pixels never match.
+     * The mismatch is how far D is past the tolerance.
+     *
+     * When the clicked pixel is fully transparent, only fully transparent pixels match (whatever the tolerance), and
+     * the mismatch of any other pixel is its alpha.
+     *
+     * @param {CPColorBmp} image
+     * @param {int} x
+     * @param {int} y
+     * @param {int} tolerance - 0-255
+     * @returns {Uint8Array} One value per pixel: 0 if the pixel matches, otherwise how far it is past the tolerance
+     * (capped at 255)
+     */
+    static _colorMismatch(image, x, y, tolerance) {
+        const
+            data = image.data,
+            pixelCount = image.width * image.height,
+            mismatch = new Uint8Array(pixelCount),
+            seedIndex = (y * image.width + x) * CPColorBmp.BYTES_PER_PIXEL,
+            seedRed = data[seedIndex + CPColorBmp.RED_BYTE_OFFSET],
+            seedGreen = data[seedIndex + CPColorBmp.GREEN_BYTE_OFFSET],
+            seedBlue = data[seedIndex + CPColorBmp.BLUE_BYTE_OFFSET];
+
+        if (data[seedIndex + CPColorBmp.ALPHA_BYTE_OFFSET] === 0) {
+            for (let i = 0, j = CPColorBmp.ALPHA_BYTE_OFFSET; i < pixelCount; i++, j += CPColorBmp.BYTES_PER_PIXEL) {
+                mismatch[i] = data[j];
+            }
+        } else {
+            for (let i = 0, j = 0; i < pixelCount; i++, j += CPColorBmp.BYTES_PER_PIXEL) {
+                if (data[j + CPColorBmp.ALPHA_BYTE_OFFSET] === 0) {
+                    mismatch[i] = 255;
+                } else {
+                    let
+                        dRed = data[j + CPColorBmp.RED_BYTE_OFFSET] - seedRed,
+                        dGreen = data[j + CPColorBmp.GREEN_BYTE_OFFSET] - seedGreen,
+                        dBlue = data[j + CPColorBmp.BLUE_BYTE_OFFSET] - seedBlue,
+                        excess = Math.max(0, dRed, dGreen, dBlue) - Math.min(0, dRed, dGreen, dBlue) - tolerance;
+
+                    mismatch[i] = excess <= 0 ? 0 : excess > 255 ? 255 : excess;
+                }
+            }
+        }
+
+        return mismatch;
+    }
+
+    /**
+     * Measure how far each pixel of an 8-bit greyscale image is from matching the pixel at (x, y), for the magic
+     * wand: how far the difference between the two values is past the tolerance.
+     *
+     * @param {CPGreyBmp} image
+     * @param {int} x
+     * @param {int} y
+     * @param {int} tolerance - 0-255
+     * @returns {Uint8Array} One value per pixel: 0 if the pixel matches, otherwise how far it is past the tolerance
+     */
+    static _greyMismatch(image, x, y, tolerance) {
+        const
+            data = image.data,
+            pixelCount = image.width * image.height,
+            mismatch = new Uint8Array(pixelCount),
+            seed = data[y * image.width + x];
+
+        for (let i = 0; i < pixelCount; i++) {
+            let
+                excess = Math.abs(data[i] - seed) - tolerance;
+
+            mismatch[i] = excess <= 0 ? 0 : excess;
+        }
+
+        return mismatch;
+    }
+
+    /**
+     * Partially select each unselected pixel which touches (8-way) a fully selected pixel, by how close it came to
+     * matching: 255 minus its mismatch. This reproduces Photoshop's anti-aliased magic wand.
+     *
+     * @param {Uint8Array} shapeData - The hard-edged shape mask, modified in place
+     * @param {Uint8Array} mismatch - How far each pixel is past the tolerance (see _colorMismatch())
+     * @param {int} width
+     * @param {int} height
+     * @param {CPRect} bounds - Bounding box of the selected pixels
+     * @returns {CPRect} The bounds expanded to include the fringe
+     */
+    static _addAntialiasFringe(shapeData, mismatch, width, height, bounds) {
+        const
+            left = Math.max(bounds.left - 1, 0),
+            top = Math.max(bounds.top - 1, 0),
+            right = Math.min(bounds.right + 1, width),
+            bottom = Math.min(bounds.bottom + 1, height);
+
+        for (let y = top; y < bottom; y++) {
+            const
+                rowStart = y * width,
+                // At the image edges, look at the current row/column instead, which is harmless as it's unselected
+                rowAbove = y > 0 ? rowStart - width : rowStart,
+                rowBelow = y < height - 1 ? rowStart + width : rowStart;
+
+            for (let x = left; x < right; x++) {
+                const
+                    index = rowStart + x;
+
+                if (shapeData[index] !== 0 || mismatch[index] === 255) {
+                    continue;
+                }
+
+                const
+                    xl = x > 0 ? x - 1 : x,
+                    xr = x < width - 1 ? x + 1 : x;
+
+                if (shapeData[rowAbove + xl] === SELECTED_VAL || shapeData[rowAbove + x] === SELECTED_VAL || shapeData[rowAbove + xr] === SELECTED_VAL
+                        || shapeData[rowStart + xl] === SELECTED_VAL || shapeData[rowStart + xr] === SELECTED_VAL
+                        || shapeData[rowBelow + xl] === SELECTED_VAL || shapeData[rowBelow + x] === SELECTED_VAL || shapeData[rowBelow + xr] === SELECTED_VAL) {
+                    /*
+                     * A matching pixel can be left unselected in contiguous mode when it only touches the selection
+                     * diagonally. Keep it below SELECTED_VAL so it doesn't count as selected for its neighbours.
+                     */
+                    shapeData[index] = Math.min(255 - mismatch[index], SELECTED_VAL - 1);
+                }
+            }
+        }
+
+        return new CPRect(left, top, right, bottom);
+    }
+
+    /**
+     * Build a shape mask that selects the pixels of the image which are similar in color to the pixel at the given
+     * position, like Photoshop's magic wand (see _colorMismatch() for how colors are compared).
      *
      * @param {(CPColorBmp|CPGreyBmp)} image - The image to sample (an 8-bit CPGreyBmp, or a CPColorBmp)
      * @param {int} x
      * @param {int} y
-     * @param {int} tolerance - 0-255, the maximum difference in any channel for a pixel to be selected
+     * @param {int} tolerance - 0-255, the maximum color distance for a pixel to be selected
      * @param {boolean} contiguous - True to only select pixels connected to the starting pixel, false to select
      * matching pixels anywhere in the image.
+     * @param {boolean} [antialias=false] - True to also partially select the unselected pixels touching the
+     * selection, according to how close they came to matching. False for a hard edge.
      * @returns {{shape: CPGreyBmp, bounds: CPRect}}
      */
-    static createColorRangeShape(image, x, y, tolerance, contiguous) {
+    static createColorRangeShape(image, x, y, tolerance, contiguous, antialias = false) {
         const
             width = image.width,
             height = image.height,
             shape = new CPGreyBmp(width, height, 8),
-            shapeData = shape.data,
-            pixelCount = width * height,
-
-            /*
-             * Convert the image into one comparable value per channel per pixel (premultiplied RGB + alpha for color
-             * images, or just the grey value for greyscale).
-             */
-            channels = image instanceof CPColorBmp ? 4 : 1,
-            values = new Uint8Array(pixelCount * channels);
+            shapeData = shape.data;
 
         if (!image.isInside(x, y)) {
             return {shape, bounds: new CPRect(0, 0, 0, 0)};
         }
 
-        if (channels === 4) {
-            let
-                data = image.data;
-
-            for (let i = 0, j = 0; i < pixelCount; i++, j += 4) {
-                let
-                    alpha = data[j + CPColorBmp.ALPHA_BYTE_OFFSET];
-
-                values[j] = (data[j + CPColorBmp.RED_BYTE_OFFSET] * alpha + 127) / 255;
-                values[j + 1] = (data[j + CPColorBmp.GREEN_BYTE_OFFSET] * alpha + 127) / 255;
-                values[j + 2] = (data[j + CPColorBmp.BLUE_BYTE_OFFSET] * alpha + 127) / 255;
-                values[j + 3] = alpha;
-            }
-        } else {
-            values.set(image.data);
-        }
-
         const
-            seedIndex = (y * width + x) * channels,
-            seed = values.slice(seedIndex, seedIndex + channels),
-
-            matches = function(pixelIndex) {
-                let
-                    base = pixelIndex * channels;
-
-                for (let c = 0; c < channels; c++) {
-                    if (Math.abs(values[base + c] - seed[c]) > tolerance) {
-                        return false;
-                    }
-                }
-                return true;
-            };
+            mismatch = image instanceof CPColorBmp ? CPSelection._colorMismatch(image, x, y, tolerance) : CPSelection._greyMismatch(image, x, y, tolerance);
 
         let
             minX = width, maxX = -1, minY = height, maxY = -1;
@@ -1307,17 +1406,17 @@ export default class CPSelection {
                     px = stack.pop(),
                     rowStart = py * width;
 
-                if (shapeData[rowStart + px] || !matches(rowStart + px)) {
+                if (shapeData[rowStart + px] || mismatch[rowStart + px] !== 0) {
                     continue;
                 }
 
                 let
                     left = px, right = px;
 
-                while (left > 0 && !shapeData[rowStart + left - 1] && matches(rowStart + left - 1)) {
+                while (left > 0 && !shapeData[rowStart + left - 1] && mismatch[rowStart + left - 1] === 0) {
                     left--;
                 }
-                while (right < width - 1 && !shapeData[rowStart + right + 1] && matches(rowStart + right + 1)) {
+                while (right < width - 1 && !shapeData[rowStart + right + 1] && mismatch[rowStart + right + 1] === 0) {
                     right++;
                 }
 
@@ -1340,7 +1439,7 @@ export default class CPSelection {
 
                     for (let nx = left; nx <= right; nx++) {
                         let
-                            candidate = !shapeData[nRowStart + nx] && matches(nRowStart + nx);
+                            candidate = !shapeData[nRowStart + nx] && mismatch[nRowStart + nx] === 0;
 
                         if (candidate && !inRun) {
                             stack.push(nx, ny);
@@ -1352,7 +1451,7 @@ export default class CPSelection {
         } else {
             for (let py = 0, index = 0; py < height; py++) {
                 for (let px = 0; px < width; px++, index++) {
-                    if (matches(index)) {
+                    if (mismatch[index] === 0) {
                         shapeData[index] = SELECTED_VAL;
 
                         minX = Math.min(minX, px);
@@ -1364,10 +1463,18 @@ export default class CPSelection {
             }
         }
 
-        return {
-            shape,
-            bounds: maxX >= 0 ? new CPRect(minX, minY, maxX + 1, maxY + 1) : new CPRect(0, 0, 0, 0)
-        };
+        if (maxX < 0) {
+            return {shape, bounds: new CPRect(0, 0, 0, 0)};
+        }
+
+        let
+            bounds = new CPRect(minX, minY, maxX + 1, maxY + 1);
+
+        if (antialias) {
+            bounds = CPSelection._addAntialiasFringe(shapeData, mismatch, width, height, bounds);
+        }
+
+        return {shape, bounds};
     }
 }
 

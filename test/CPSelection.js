@@ -329,6 +329,157 @@ describe("CPSelection", function() {
 
 			assert.deepStrictEqual(Array.from(shape.data), [255, 255, 0, 255]);
 		});
+
+		/**
+		 * Make a single-row color image from [r, g, b] or [r, g, b, a] arrays (opaque if alpha is omitted).
+		 *
+		 * @param {int[][]} colors
+		 * @returns {CPColorBmp}
+		 */
+		function colorRow(colors) {
+			let
+				image = new CPColorBmp(colors.length, 1);
+
+			colors.forEach(([r, g, b, a = 255], i) => {
+				let
+					offset = i * CPColorBmp.BYTES_PER_PIXEL;
+
+				image.data[offset + CPColorBmp.RED_BYTE_OFFSET] = r;
+				image.data[offset + CPColorBmp.GREEN_BYTE_OFFSET] = g;
+				image.data[offset + CPColorBmp.BLUE_BYTE_OFFSET] = b;
+				image.data[offset + CPColorBmp.ALPHA_BYTE_OFFSET] = a;
+			});
+
+			return image;
+		}
+
+		it("should count differences between channels towards the color distance", function() {
+			let
+				// Each channel of the second pixel is within 32 of the first, but red moved up while blue moved down
+				image = colorRow([[100, 100, 100], [120, 100, 80], [130, 130, 130]]),
+				{shape} = CPSelection.createColorRangeShape(image, 0, 0, 32, false);
+
+			// Distance of the second pixel is 20 - (-20) = 40, while the third pixel is a uniform shift of 30
+			assert.deepStrictEqual(Array.from(shape.data), [255, 0, 255]);
+		});
+
+		it("should partially select the pixels bordering the selection by color distance when antialiased", function() {
+			let
+				seed = [190, 62, 12],
+				/*
+				 * Seed pixels separated by colors that Photoshop's wand was measured on, with the mask values it
+				 * gave them at tolerance 0 (Photoshop rounds slightly differently, so some differ by 1).
+				 */
+				image = colorRow([
+					seed, [255, 255, 255],
+					seed, [0, 0, 0],
+					seed, [165, 165, 165],
+					seed, [134, 111, 148],
+					seed, [215, 157, 190],
+					seed, [255, 218, 218],
+					seed
+				]),
+				{shape: shape0, bounds} = CPSelection.createColorRangeShape(image, 0, 0, 0, false, true),
+				{shape: shape32} = CPSelection.createColorRangeShape(image, 0, 0, 32, false, true);
+
+			assert.deepStrictEqual(Array.from(shape0.data), [255, 12, 255, 65, 255, 77, 255, 63, 255, 77, 255, 49, 255]);
+			assert(bounds.equals(new CPRect(0, 0, 13, 1)));
+
+			// Tolerance shifts the ramp (Photoshop gave 44, 96, 110, 96, 108, 80)
+			assert.deepStrictEqual(Array.from(shape32.data), [255, 44, 255, 97, 255, 109, 255, 95, 255, 109, 255, 81, 255]);
+		});
+
+		it("should only antialias the pixels touching the selection", function() {
+			let
+				greys = new CPGreyBmp(5, 4, 8);
+
+			greys.data.set([
+				100, 100, 150, 150, 150,
+				100, 100, 150, 150, 150,
+				150, 150, 150, 150, 150,
+				150, 150, 150, 150, 150
+			]);
+
+			let
+				{shape, bounds} = CPSelection.createColorRangeShape(greys, 0, 0, 0, true, true);
+
+			// The ring touching the selection gets 255 - 50, everything beyond it stays unselected
+			assert.deepStrictEqual(Array.from(shape.data), [
+				255, 255, 205, 0, 0,
+				255, 255, 205, 0, 0,
+				205, 205, 205, 0, 0,
+				0,   0,   0,   0, 0
+			]);
+			assert(bounds.equals(new CPRect(0, 0, 3, 3)));
+		});
+
+		it("should fade the antialiased fringe out at 255 levels past the tolerance", function() {
+			let
+				seed = [190, 62, 12],
+				// Distances 255, 264 (Photoshop gave 32 and 24 at tolerance 32), and 510
+				image = colorRow([seed, [59, 186, 129], seed, [99, 96, 185], seed, [0, 255, 255], seed]);
+
+			assert.deepStrictEqual(Array.from(CPSelection.createColorRangeShape(image, 0, 0, 0, false, true).shape.data),
+				[255, 0, 255, 0, 255, 0, 255]);
+			assert.deepStrictEqual(Array.from(CPSelection.createColorRangeShape(image, 0, 0, 32, false, true).shape.data),
+				[255, 32, 255, 23, 255, 0, 255]);
+		});
+
+		it("should ignore alpha when the clicked pixel is visible, except that transparent pixels never match", function() {
+			let
+				seed = [190, 62, 12, 255],
+				// Photoshop fully selects the seed color even at alpha 1, and gives white 12 whatever its alpha
+				image = colorRow([seed, [190, 62, 12, 1], seed, [190, 62, 12, 0], seed, [255, 255, 255, 128]]),
+				{shape} = CPSelection.createColorRangeShape(image, 0, 0, 0, false, true);
+
+			assert.deepStrictEqual(Array.from(shape.data), [255, 255, 255, 0, 255, 12]);
+
+			// A partly transparent clicked pixel works the same way
+			image = colorRow([[190, 62, 12, 128], [190, 62, 12, 255], [255, 255, 255, 255], [190, 62, 12, 0]]);
+
+			assert.deepStrictEqual(Array.from(CPSelection.createColorRangeShape(image, 0, 0, 0, false, true).shape.data),
+				[255, 255, 12, 0]);
+		});
+
+		it("should only select transparent pixels when the clicked pixel is transparent, whatever the tolerance", function() {
+			let
+				// The colors of transparent pixels don't matter. Photoshop gave the alpha 20 pixel 235 at tolerance 32.
+				image = colorRow([[0, 0, 0, 0], [255, 255, 255, 0], [190, 62, 12, 20], [10, 20, 30, 0], [190, 62, 12, 255]]);
+
+			for (let tolerance of [0, 32]) {
+				assert.deepStrictEqual(Array.from(CPSelection.createColorRangeShape(image, 0, 0, tolerance, false, true).shape.data),
+					[255, 255, 235, 255, 0], "Tolerance " + tolerance);
+				assert.deepStrictEqual(Array.from(CPSelection.createColorRangeShape(image, 0, 0, tolerance, false, false).shape.data),
+					[255, 255, 0, 255, 0], "Tolerance " + tolerance + " without antialiasing");
+			}
+		});
+
+		it("should not fully select a matching pixel which only touches the selection diagonally", function() {
+			let
+				greys = new CPGreyBmp(2, 2, 8);
+
+			greys.data.set([
+				100, 0,
+				0,   100
+			]);
+
+			let
+				{shape} = CPSelection.createColorRangeShape(greys, 0, 0, 0, true, true);
+
+			assert.deepStrictEqual(Array.from(shape.data), [
+				255, 155,
+				155, 254
+			]);
+		});
+
+		it("should produce a hard edge by default", function() {
+			let
+				greys = new CPGreyBmp(3, 1, 8);
+
+			greys.data.set([100, 150, 100]);
+
+			assert.deepStrictEqual(Array.from(CPSelection.createColorRangeShape(greys, 0, 0, 0, true).shape.data), [255, 0, 0]);
+		});
 	});
 
 	describe("#restoreUnselected", function() {

@@ -401,14 +401,14 @@ export default function ChickenPaint(options) {
         /**
          * Options for the selection tools (rectangle, lasso, magic wand).
          *
-         * @type {{feather: number, tolerance: int, contiguous: boolean, sampleAllLayers: boolean, lassoAntialias: boolean}}
+         * @type {{feather: number, tolerance: int, contiguous: boolean, sampleAllLayers: boolean, antialias: boolean}}
          */
         selectionOptions = {
             feather: 0,
             tolerance: 32,
             contiguous: true,
             sampleAllLayers: false,
-            lassoAntialias: true
+            antialias: true
         },
 
         smallScreenMode = false,
@@ -1139,7 +1139,7 @@ export default function ChickenPaint(options) {
      * @param {int} [options.tolerance] - Magic wand color tolerance (0-255)
      * @param {boolean} [options.contiguous] - Magic wand only selects contiguous pixels
      * @param {boolean} [options.sampleAllLayers] - Magic wand samples the merged image instead of the current layer
-     * @param {boolean} [options.lassoAntialias] - Lasso produces soft (antialiased) edges rather than hard ones
+     * @param {boolean} [options.antialias] - Lasso and magic wand produce soft (antialiased) edges rather than hard ones
      */
     this.setSelectionOptions = function(options) {
         Object.assign(selectionOptions, options);
@@ -1148,7 +1148,7 @@ export default function ChickenPaint(options) {
     };
 
     /**
-     * @returns {{feather: number, tolerance: int, contiguous: boolean, sampleAllLayers: boolean, lassoAntialias: boolean}}
+     * @returns {{feather: number, tolerance: int, contiguous: boolean, sampleAllLayers: boolean, antialias: boolean}}
      */
     this.getSelectionOptions = function() {
         return Object.assign({}, selectionOptions);

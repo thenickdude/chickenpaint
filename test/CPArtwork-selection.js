@@ -784,6 +784,28 @@ describe("CPArtwork", function() {
 			`));
 		});
 
+		it("should antialias the magic wand selection when asked", function() {
+			let
+				artwork = new CPArtwork(4, 1);
+
+			artwork.addLayer("layer");
+			artwork.addLayerMask();
+
+			let
+				layer = artwork.getActiveLayer();
+
+			layer.mask.data.set([100, 150, 150, 100]);
+			artwork.setActiveLayer(layer, true);
+
+			artwork.magicWandSelection(0, 0, CPArtwork.SELECTION_MODE_REPLACE, {tolerance: 0, contiguous: true, antialias: true});
+
+			assert.deepStrictEqual([0, 1, 2, 3].map(x => artwork.getSelectionValue(x, 0)), [255, 205, 0, 0]);
+
+			artwork.magicWandSelection(0, 0, CPArtwork.SELECTION_MODE_REPLACE, {tolerance: 0, contiguous: true});
+
+			assert.strictEqual(selectionAsString(artwork), "O...\n");
+		});
+
 		it("should sample the layer mask with the magic wand when editing the mask", function() {
 			let
 				artwork = new CPArtwork(3, 1);

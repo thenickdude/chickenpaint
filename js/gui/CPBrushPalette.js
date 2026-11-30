@@ -169,8 +169,11 @@ function CPSelectionPanel(controller) {
         contiguousCheckbox = document.createElement("input"),
         sampleAllCheckbox = document.createElement("input"),
 
+        // Shared by the lasso and the magic wand
+        antialiasCheckbox = document.createElement("input"),
+        antialiasGroup = labelledCheckbox(antialiasCheckbox, "chickenpaint-chk-selection-antialias", _("Anti-alias")),
+
         lassoOptions = document.createElement("div"),
-        lassoAntialiasCheckbox = document.createElement("input"),
         lassoHint = document.createElement("p"),
         hint = document.createElement("p");
 
@@ -208,7 +211,7 @@ function CPSelectionPanel(controller) {
         toleranceSlider.setValue(options.tolerance);
         contiguousCheckbox.checked = options.contiguous;
         sampleAllCheckbox.checked = options.sampleAllLayers;
-        lassoAntialiasCheckbox.checked = options.lassoAntialias;
+        antialiasCheckbox.checked = options.antialias;
     }
 
     this.getElement = function() {
@@ -235,6 +238,7 @@ function CPSelectionPanel(controller) {
 
         wandOptions.style.display = mode === ChickenPaint.M_MAGIC_WAND ? "block" : "none";
         lassoOptions.style.display = mode === ChickenPaint.M_LASSO_SELECTION ? "block" : "none";
+        antialiasGroup.style.display = mode === ChickenPaint.M_MAGIC_WAND || mode === ChickenPaint.M_LASSO_SELECTION ? "" : "none";
 
         // The sliders can't size themselves while they're hidden, so they need resizing once they become visible
         setTimeout(() => {
@@ -264,7 +268,7 @@ function CPSelectionPanel(controller) {
 
     contiguousCheckbox.addEventListener("change", () => controller.setSelectionOptions({contiguous: contiguousCheckbox.checked}));
     sampleAllCheckbox.addEventListener("change", () => controller.setSelectionOptions({sampleAllLayers: sampleAllCheckbox.checked}));
-    lassoAntialiasCheckbox.addEventListener("change", () => controller.setSelectionOptions({lassoAntialias: lassoAntialiasCheckbox.checked}));
+    antialiasCheckbox.addEventListener("change", () => controller.setSelectionOptions({antialias: antialiasCheckbox.checked}));
 
     lassoHint.className = "chickenpaint-selection-panel-hint small text-muted";
     lassoHint.textContent = _("Drag to draw freehand, or click to place corners for straight edges. Double-click or press Enter to finish. Backspace removes the last point.");
@@ -280,8 +284,8 @@ function CPSelectionPanel(controller) {
     panel.appendChild(title);
     panel.appendChild(featherSlider.getElement());
     panel.appendChild(wandOptions);
+    panel.appendChild(antialiasGroup);
     lassoOptions.className = "chickenpaint-selection-panel-lasso";
-    lassoOptions.appendChild(labelledCheckbox(lassoAntialiasCheckbox, "chickenpaint-chk-lasso-antialias", _("Anti-alias")));
     lassoOptions.appendChild(lassoHint);
 
     panel.appendChild(lassoOptions);

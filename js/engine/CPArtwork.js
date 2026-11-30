@@ -1730,14 +1730,17 @@ export default function CPArtwork(_width, _height) {
      * @param {number} y
      * @param {int} [mode=SELECTION_MODE_REPLACE] - A SELECTION_MODE_* constant
      * @param {Object} [options]
-     * @param {int} [options.tolerance=32] - 0-255, maximum difference in each color channel from the clicked color
+     * @param {int} [options.tolerance=32] - 0-255, maximum color distance from the clicked color (see
+     * CPSelection.createColorRangeShape())
      * @param {boolean} [options.contiguous=true] - Only select pixels connected to the clicked one
      * @param {boolean} [options.sampleAllLayers=false] - Sample the merged image instead of the current layer
      * @param {number} [options.feather=0] - Radius in pixels to soften the edges of the shape by
+     * @param {boolean} [options.antialias=false] - Also partially select the pixels bordering the selection, by how
+     * similar they are to the clicked color
      */
     this.magicWandSelection = function(x, y, mode = CPArtwork.SELECTION_MODE_REPLACE, options = {}) {
         const
-            {tolerance = 32, contiguous = true, sampleAllLayers = false, feather = 0} = options;
+            {tolerance = 32, contiguous = true, sampleAllLayers = false, feather = 0, antialias = false} = options;
 
         x = Math.floor(x);
         y = Math.floor(y);
@@ -1758,7 +1761,7 @@ export default function CPArtwork(_width, _height) {
         }
 
         let
-            {shape, bounds} = CPSelection.createColorRangeShape(sampleImage, x, y, tolerance, contiguous);
+            {shape, bounds} = CPSelection.createColorRangeShape(sampleImage, x, y, tolerance, contiguous, antialias);
 
         modifySelection(() => curSelection.combineShape(shape, bounds, mode, feather));
     };
