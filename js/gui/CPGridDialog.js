@@ -64,6 +64,11 @@ export default function CPGridDialog(parent, canvas) {
         canvas.setGridSize(gridSize);
     });
  
+    // Enter in a lone text field would submit the form, navigating away from the page
+    $("form", dialog).on("submit", function(e) {
+        e.preventDefault();
+    });
+
     dialog
         .modal({
             show: false
@@ -71,7 +76,9 @@ export default function CPGridDialog(parent, canvas) {
         .on('shown.bs.modal', function() {
             gridSizeElem.focus();
         }).on('keypress', function(e) {
-            if (e.keyCode == 13) {
+            // Enter on a focused button activates that button instead (e.g. Cancel)
+            if (e.keyCode == 13 && e.target.tagName != "BUTTON") {
+                e.preventDefault();
                 applyButton.click();
             }
         });

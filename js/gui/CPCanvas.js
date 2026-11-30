@@ -34,6 +34,7 @@ import {setCanvasInterpolation} from "../util/CPPolyfill.js";
 import CPVector from "../util/CPVector.js";
 
 import ChickenPaint from "../ChickenPaint.js";
+import {isKeyEventForModalDialog} from "./CPModalDialog.js";
 
 import CPBrushInfo from "../engine/CPBrushInfo.js";
 import CPLayerGroup from "../engine/CPLayerGroup.js";
@@ -2718,6 +2719,11 @@ export default function CPCanvas(controller) {
     }
     
     function handleKeyDown(e) {
+        // Leave keys like Space and Enter to the dialog's controls (but still deliver keyUp so that e.g. a pan started
+        // before the dialog opened can end)
+        if (isKeyEventForModalDialog(e)) {
+            return;
+        }
         modeStack.keyDown(e);
     }
     

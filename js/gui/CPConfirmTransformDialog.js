@@ -78,7 +78,9 @@ export default function CPConfirmTransformDialog(parent, controller) {
 			dialog.remove();
 		})
 		.on('keypress', function(e) {
-			if (e.keyCode == 13) {
+			// Enter on a focused button activates that button instead (e.g. Cancel)
+			if (e.keyCode == 13 && e.target.tagName != "BUTTON") {
+				e.preventDefault();
 				applyButton.click();
 			}
 		});

@@ -39,6 +39,8 @@ import "bootstrap/js/dist/modal.js";
 import "bootstrap/js/dist/popover.js";
 
 import "../lib/raf.js";
+import key from "../lib/keymaster.js";
+import {isKeyEventForModalDialog} from "./gui/CPModalDialog.js";
 
 import CPBrushInfo from "./engine/CPBrushInfo.js";
 import CPArtwork from "./engine/CPArtwork.js";
@@ -329,6 +331,37 @@ function createDrawingTools() {
  *
  * @throws ChickenPaint.UnsupportedBrowserException if the web browser does not support ChickenPaint
  */
+/**
+ * Input types that don't accept typed text, so keyboard shortcuts should still work while they're focused.
+ */
+const NON_TEXT_INPUT_TYPES = new Set(["checkbox", "radio", "button", "submit", "reset", "color", "file", "image"]);
+
+/*
+ * Keymaster's default filter ignores keypresses whenever any <input> is focused, so focusing a checkbox in one of our
+ * palettes would disable all of our shortcuts (e.g. undo). Only ignore them for elements that accept typed input.
+ *
+ * Our shortcuts are for working on the image, so they're all disabled while a modal dialog is open (otherwise e.g. Tab
+ * would toggle the palettes instead of moving focus between the dialog's buttons).
+ */
+key.filter = function(event) {
+    const
+        target = event.target || event.srcElement;
+
+    if (isKeyEventForModalDialog(event)) {
+        return false;
+    }
+
+    switch (target.tagName) {
+        case "INPUT":
+            return NON_TEXT_INPUT_TYPES.has(target.type);
+        case "SELECT":
+        case "TEXTAREA":
+            return false;
+        default:
+            return !target.isContentEditable;
+    }
+};
+
 export default function ChickenPaint(options) {
     guessLanguage();
 
