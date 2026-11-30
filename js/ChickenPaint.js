@@ -33,7 +33,10 @@ import "core-js/stable/string/ends-with.js";
 
 import $ from "jquery";
 
-import "bootstrap";
+import "bootstrap/js/dist/collapse.js";
+import "bootstrap/js/dist/dropdown.js";
+import "bootstrap/js/dist/modal.js";
+import "bootstrap/js/dist/popover.js";
 
 import "../lib/raf.js";
 
