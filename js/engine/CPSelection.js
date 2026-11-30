@@ -249,6 +249,31 @@ export default class CPSelection {
     }
 
     /**
+     * Invert the selection, so selected pixels become unselected and vice versa (partially-selected pixels get the
+     * complementary value).
+     *
+     * If nothing is selected this does nothing, since there's no selection to invert. Inverting a selection of the
+     * whole document leaves nothing selected.
+     */
+    invert() {
+        if (this._kind === KIND_NONE) {
+            return;
+        }
+
+        this._convertToMask();
+
+        let
+            data = this._mask.data;
+
+        for (let i = 0; i < data.length; i++) {
+            data[i] = SELECTED_VAL - data[i];
+        }
+
+        this._rect.set(this.getDocumentBounds());
+        this._normalize(this._rect);
+    }
+
+    /**
      * Replace the selection with the given rectangle (an empty rectangle clears the selection).
      *
      * @param {CPRect} r

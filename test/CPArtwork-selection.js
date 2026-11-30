@@ -641,7 +641,25 @@ describe("CPArtwork", function() {
 				..OO
 			`));
 
+			artwork.invertSelection();
+			states.push(selectionAsString(artwork));
+
+			assert.strictEqual(states[4], stripIndent(`
+				O.OO
+				O.OO
+				OO..
+				OO..
+			`));
+
 			artwork.selectAll();
+			states.push(selectionAsString(artwork));
+
+			// Inverting everything leaves nothing selected
+			artwork.invertSelection();
+			states.push(selectionAsString(artwork));
+			assert(!artwork.hasSelection());
+
+			artwork.rectangleSelection(new CPRect(1, 1, 3, 3));
 			states.push(selectionAsString(artwork));
 
 			artwork.deselectAll();
@@ -669,6 +687,7 @@ describe("CPArtwork", function() {
 
 			artwork.deselectAll();
 			artwork.rectangleSelection(new CPRect(1, 1, 2, 2), CPArtwork.SELECTION_MODE_SUBTRACT);
+			artwork.invertSelection();
 
 			assert(!artwork.isUndoAllowed());
 		});

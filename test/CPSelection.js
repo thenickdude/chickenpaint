@@ -468,6 +468,104 @@ describe("CPSelection", function() {
 		});
 	});
 
+	describe("#invert", function() {
+		it("should invert a rectangle into a mask", function() {
+			let
+				selection = new CPSelection(4, 4);
+
+			selection.setSelectionRect(new CPRect(1, 1, 3, 3));
+			selection.invert();
+
+			assert(selection.isMask());
+			assert(selection.getBounds().equals(new CPRect(0, 0, 4, 4)));
+			assert.strictEqual(selectionAsString(selection, 4, 4), stripIndent(`
+				OOOO
+				O..O
+				O..O
+				OOOO
+			`));
+
+			selection.invert();
+
+			assert(selection.isRectangular());
+			assert(selection.getBounds().equals(new CPRect(1, 1, 3, 3)));
+		});
+
+		it("should shrink the bounds to fit the inverted mask", function() {
+			let
+				selection = selectionFromString(`
+					OO..
+					OO..
+					O...
+					O...
+				`);
+
+			selection.invert();
+
+			assert.strictEqual(selectionAsString(selection, 4, 4), stripIndent(`
+				..OO
+				..OO
+				.OOO
+				.OOO
+			`));
+			assert(selection.getBounds().equals(new CPRect(1, 0, 4, 4)));
+		});
+
+		it("should simplify to a rectangle when the result is rectangular", function() {
+			let
+				selection = selectionFromString(`
+					OO..
+					OO..
+					OO..
+					OO..
+				`);
+
+			selection.invert();
+
+			assert(selection.isRectangular());
+			assert(selection.getBounds().equals(new CPRect(2, 0, 4, 4)));
+		});
+
+		it("should give complementary values to partially selected pixels", function() {
+			let
+				selection = new CPSelection(40, 40),
+				before;
+
+			selection.combineRect(new CPRect(10, 10, 30, 30), CPSelection.MODE_REPLACE, 4);
+			before = selection.clone();
+
+			selection.invert();
+
+			for (let y = 0; y < 40; y++) {
+				for (let x = 0; x < 40; x++) {
+					assert.strictEqual(selection.getValue(x, y), 255 - before.getValue(x, y));
+				}
+			}
+
+			selection.invert();
+			assert(selection.equals(before));
+		});
+
+		it("should leave nothing selected after inverting a select-all", function() {
+			let
+				selection = new CPSelection(4, 4);
+
+			selection.selectAll();
+			selection.invert();
+
+			assert(!selection.hasSelection());
+		});
+
+		it("should do nothing when nothing is selected", function() {
+			let
+				selection = new CPSelection(4, 4);
+
+			selection.invert();
+
+			assert(!selection.hasSelection());
+		});
+	});
+
 	describe("#translate", function() {
 		it("should move a mask selection, clipping at the document edges", function() {
 			let
@@ -556,7 +654,7 @@ describe("CPSelection", function() {
 					before = selection.clone(),
 					mode = random(4);
 
-				switch (random(6)) {
+				switch (random(7)) {
 					case 0:
 						selection.clearSelection();
 					break;
@@ -576,6 +674,9 @@ describe("CPSelection", function() {
 					break;
 					case 5:
 						selection.translate(random(10) - 5, random(10) - 5);
+					break;
+					case 6:
+						selection.invert();
 					break;
 				}
 

@@ -631,6 +631,13 @@ export default function ChickenPaint(options) {
                 },
                 modifies: {document: true}
             },
+            CPInvertSelection: {
+                action: function () {
+                    that.artwork.invertSelection();
+                    canvas.repaintAll();
+                },
+                modifies: {document: true}
+            },
             CPHFlip: {
                 action: function () {
                     that.artwork.hFlip();

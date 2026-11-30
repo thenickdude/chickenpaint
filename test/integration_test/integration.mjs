@@ -276,6 +276,7 @@ class RandomTest extends Test {
 							"CPClear",
 							"CPSelectAll",
 							"CPDeselectAll",
+							"CPInvertSelection",
 							"CPHFlip",
 							"CPVFlip",
 							"CPMNoise",

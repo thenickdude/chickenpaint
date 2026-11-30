@@ -111,6 +111,12 @@ const
                     shortcut: "ctrl+d"
                 },
                 {
+                    name: "Invert selection",
+                    action: "CPInvertSelection",
+                    mnemonic: "I",
+                    shortcut: "ctrl+i"
+                },
+                {
                     name: "-"
                 },
                 {

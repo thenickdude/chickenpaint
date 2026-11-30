@@ -1770,6 +1770,13 @@ export default function CPArtwork(_width, _height) {
     };
 
     /**
+     * Undoably invert the selection (does nothing if nothing is selected).
+     */
+    this.invertSelection = function() {
+        modifySelection(() => curSelection.invert());
+    };
+
+    /**
      * Undoably clear the selection.
      */
     this.deselectAll = function() {
