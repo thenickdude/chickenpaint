@@ -354,7 +354,6 @@ key.filter = function(event) {
     switch (target.tagName) {
         case "INPUT":
             return NON_TEXT_INPUT_TYPES.has(target.type);
-        case "SELECT":
         case "TEXTAREA":
             return false;
         default:
