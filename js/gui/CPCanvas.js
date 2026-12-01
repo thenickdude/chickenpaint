@@ -238,6 +238,7 @@ export default function CPCanvas(controller) {
 
         sawPen = false,
         sawTouchWithPressure = false,
+        sawMouseWithPressure = false,
 
         /* The area of the document that should have its layers fused and repainted to the screen
          * (i.e. an area modified by drawing tools). 
@@ -2531,9 +2532,20 @@ export default function CPCanvas(controller) {
             return tablet.getPressure();
         }
         
-        // Safari fails to set pressure = 0.5 for mouse button down like it is supposed to
-        if (e.pointerType === "mouse" && e.buttons !== 0 && e.pressure === 0) {
-            return 1;
+        if (e.pointerType === "mouse") {
+            /* A real mouse only reports pressure 0 (no buttons) or 0.5 (buttons down), so any other pressure means
+             * this is a pen tablet that the browser is reporting as a mouse. On macOS Chrome does this if the pen was
+             * already in proximity when the page loaded.
+             */
+            if (e.pressure !== 0 && e.pressure !== 0.5) {
+                sawMouseWithPressure = true;
+            }
+
+            // Safari fails to set pressure = 0.5 for mouse button down like it is supposed to (but a pen's very
+            // light touch can legitimately report 0)
+            if (!sawMouseWithPressure && e.buttons !== 0 && e.pressure === 0) {
+                return 1;
+            }
         }
         
         if (e.pointerType === "touch") {
@@ -2625,11 +2637,24 @@ export default function CPCanvas(controller) {
             // Flags used by e.buttons:
             FLAG_PRIMARY = 1,
             FLAG_SECONDARY = 2,
-            FLAG_WHEEL = 4,
-            
+            FLAG_WHEEL = 4;
+
+        if (e.buttons !== 0 && !mouseDown[BUTTON_PRIMARY] && !mouseDown[BUTTON_SECONDARY] && !mouseDown[BUTTON_WHEEL]) {
+            /* A button went down but we haven't had its pointerdown yet. A tablet that reports itself as a mouse can
+             * send a pointermove like this (with pressure 0) shortly before the pointerdown that carries the real
+             * pressure, and starting the stroke here would paint the first dab at full pressure.
+             *
+             * The pointerdown always follows a change from no buttons to some buttons, so let that start the stroke.
+             * Until then treat this as a hover (this also applies when dragging in from outside the canvas).
+             */
+            modeStack.mouseMove(e, 0);
+            return;
+        }
+
+        const
             isDragging = e.buttons !== 0,
             pressure = isDragging ? getPointerPressure(e) : 0;
-        
+
 		// Did any of our buttons change state?
         if (((e.buttons & FLAG_PRIMARY) !== 0) != mouseDown[BUTTON_PRIMARY]) {
             if (e.mozPressure === 0.5) {
