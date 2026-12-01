@@ -1528,12 +1528,10 @@ export default function CPLayersPalette(controller) {
         parentSetSize.call(this, w, h);
 
         this.dismissNotification();
-        alphaSlider.resize();
     };
     
     this.setWidth = function(width) {
         parentSetWidth.call(this, width);
-        alphaSlider.resize();
         layerWidget.resize();
     };
     

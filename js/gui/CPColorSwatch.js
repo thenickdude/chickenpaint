@@ -100,19 +100,15 @@ export default function CPColorSwatch(initialColor, initialAlpha, containerEleme
 
         panel.appendChild(group);
 
-        alphaSlider.value = alpha;
         alphaSlider.title = function(alpha) {
             return "Opacity: " + alpha;
         };
+        alphaSlider.setValue(alpha);
         alphaSlider.on("valueChange", function(alpha) {
             that.setAlpha(alpha);
         });
 
         panel.appendChild(alphaSlider.getElement());
-
-        setTimeout(function() {
-            alphaSlider.resize();
-        }, 0);
 
         return panel;
     }

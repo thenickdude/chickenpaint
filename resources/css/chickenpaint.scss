@@ -660,7 +660,22 @@
 }
 
 .chickenpaint-slider {
+    display:block;
+    position:relative;
+    overflow:hidden;
+
+    width:150px;
+    height:20px;
     margin:1px;
+
+    background-color:white;
+    color:black;
+
+    font-family:sans-serif;
+    font-size:9.4pt;
+    font-weight:normal;
+    line-height:20px;
+    text-align:left;
 
     cursor:pointer;
 
@@ -669,8 +684,36 @@
     touch-action: none;
     pen-action:none;
 
+    -webkit-user-select:none;
+    -moz-user-select:none;
+    -ms-user-select:none;
+    user-select:none;
+
     -webkit-tap-highlight-color:transparent;
     -webkit-touch-callout: none;
+}
+.chickenpaint-slider-bar {
+    position:absolute;
+    top:0;
+    bottom:0;
+    overflow:hidden;
+
+    background-color:black;
+    color:white;
+}
+/* CPSlider sets the left and width of the bar's copy of the label so that it covers the whole slider */
+.chickenpaint-slider-label {
+    position:absolute;
+    top:0;
+    left:0;
+    width:100%;
+    height:100%;
+    padding-top:1px;
+    padding-left:3px;
+
+    white-space:nowrap;
+    -webkit-box-sizing:border-box;
+    box-sizing:border-box;
 }
 
 .chickenpaint-palette-layers {
@@ -848,6 +891,7 @@
     margin-right:6px;
 }
 .chickenpaint-palette-layers .chickenpaint-slider {
+    width:auto;
     margin-top:5px;
 }
 .chickenpaint-palette-layers .checkbox {
@@ -911,9 +955,12 @@
     /* Don't allow the border to shrink the canvas in IE 10 */
     box-sizing: content-box;
 }
-.chickenpaint-texture-controls canvas {
+.chickenpaint-texture-controls .chickenpaint-slider {
     margin-bottom:7px;
     box-shadow:0 0 3px rgba(0, 0, 0, 0.4);
+}
+.chickenpaint-texture-controls .chickenpaint-chk-texture-mirror {
+    margin-bottom:5px; /* Little space before the sliders */
 }
 
 .chickenpaint-palette-swatches .chickenpaint-palette-body {

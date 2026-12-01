@@ -35,15 +35,16 @@ import {_} from "../languages/lang";
  *
  * @param {HTMLInputElement} checkbox - Must have a unique ID set
  * @param {string} title
+ * @param {string} className
  *
  * @returns {HTMLElement}
  */
-function wrapBootstrapCheckbox(checkbox, title) {
+function wrapBootstrapCheckbox(checkbox, title, className) {
     let
         div = document.createElement("div"),
         label = document.createElement("label");
 
-    div.className = "form-check";
+    div.className = "form-check " + className;
 
     checkbox.className = "form-check-input";
 
@@ -319,7 +320,7 @@ export default function CPTexturePalette(controller) {
                 updateSelectedTexture();
             });
             
-            panel.appendChild(wrapBootstrapCheckbox(cbInverse, _("Inverse")));
+            panel.appendChild(wrapBootstrapCheckbox(cbInverse, _("Inverse"), "chickenpaint-chk-texture-invert"));
 
             cbMirror.id = "chickenpaint-chk-texture-mirror";
             cbMirror.type = "checkbox";
@@ -328,7 +329,7 @@ export default function CPTexturePalette(controller) {
                 updateSelectedTexture();
             });
             
-            panel.appendChild(wrapBootstrapCheckbox(cbMirror, _("Mirror")));
+            panel.appendChild(wrapBootstrapCheckbox(cbMirror, _("Mirror"), "chickenpaint-chk-texture-mirror"));
 
             slBrightness.title = function(value) {
                 return _("Brightness") + ": " + (value - 100) + "%";

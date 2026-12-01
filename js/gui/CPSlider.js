@@ -34,19 +34,23 @@ export default function CPSlider(minValue, maxValue, centerMode, expMode) {
 
         DRAG_MODE_IDLE = 0,
         DRAG_MODE_NORMAL = 1,
-        DRAG_MODE_PRECISE = 2;
+        DRAG_MODE_PRECISE = 2,
+
+        element = document.createElement("div"),
+        label = document.createElement("span"),
+        bar = document.createElement("div"),
+        barLabel = document.createElement("span"),
+
+        valueRange = maxValue - minValue;
 
     let
-        canvas = document.createElement("canvas"),
-        canvasContext = canvas.getContext("2d"),
-        
-        valueRange = maxValue - minValue,
-        
         dragMode = DRAG_MODE_IDLE,
+        dragButton,
         dragPreciseX,
-        
-        doneInitialPaint = false,
-        
+        dragLastX, // Pointer position at the last normal-mode drag update
+
+        shownTitle = null,
+
         that = this;
     
     this.value = undefined;
@@ -62,86 +66,58 @@ export default function CPSlider(minValue, maxValue, centerMode, expMode) {
     
     centerMode = centerMode || false;
 
+    /**
+     * Show the bar as covering the given span of the slider.
+     *
+     * @param {number} left - Left edge as a percentage of the slider's width
+     * @param {number} width - Width as a percentage of the slider's width
+     */
+    function setBarSpan(left, width) {
+        if (width > 0) {
+            bar.style.display = "";
+            bar.style.left = left + "%";
+            bar.style.width = width + "%";
+
+            /* The bar clips the white copy of the label to its own box. Lay that label out over the whole slider so it
+             * lines up with the black one behind it. Its percentages are relative to the bar, so scale them up.
+             */
+            barLabel.style.left = (-left / width * 100) + "%";
+            barLabel.style.width = (100 / width * 100) + "%";
+        } else {
+            bar.style.display = "none";
+        }
+    }
+
     function paint() {
         let
-            width = canvas.width,
-            height = canvas.height,
             title = typeof that.title === "string" ? _(that.title) : that.title(that.value),
-            textX = 3 * window.devicePixelRatio,
-            textY = canvas.height * 0.75;
+            proportion = (that.value - minValue) / valueRange;
+
+        if (title !== shownTitle) {
+            label.textContent = title;
+            barLabel.textContent = title;
+            shownTitle = title;
+        }
 
         if (centerMode) {
-            canvasContext.save();
-            
-            canvasContext.fillStyle = 'white';
-
-            canvasContext.fillRect(0, 0, width, height);
-            
-            canvasContext.fillStyle = 'black';
-
-            canvasContext.fillText(title, textX, textY);
-            canvasContext.beginPath();
-            
-            if (that.value >= valueRange / 2) {
-                canvasContext.rect(width / 2, 0, (that.value - valueRange / 2) * width / valueRange, height);
+            if (proportion >= 0.5) {
+                setBarSpan(50, (proportion - 0.5) * 100);
             } else {
-                canvasContext.rect(that.value * width / valueRange, 0, (valueRange / 2 - that.value) * width / valueRange, height);
+                setBarSpan(proportion * 100, (0.5 - proportion) * 100);
             }
-            
-            canvasContext.fill();
-            canvasContext.clip();
-            
-            canvasContext.fillStyle = 'white';
-            canvasContext.fillText(title, textX, textY);
-            
-            canvasContext.restore();
         } else {
-            let
-                barProp = (that.value - minValue) / valueRange,
-                barWidth;
-
             if (expMode) {
-                barProp = Math.pow(barProp, 1 / EXP_MODE_FACTOR);
+                proportion = Math.pow(proportion, 1 / EXP_MODE_FACTOR);
             }
 
-            barWidth = barProp * width;
-
-            canvasContext.save();
-            canvasContext.save();
-            
-            canvasContext.fillStyle = 'black';
-
-            canvasContext.beginPath();
-            canvasContext.rect(0, 0, barWidth, height);
-            canvasContext.fill();
-            
-            canvasContext.clip();
-            
-            canvasContext.fillStyle = 'white';
-            canvasContext.fillText(title, textX, textY);
-            
-            // Remove the clip region
-            canvasContext.restore();
-            
-            canvasContext.fillStyle = 'white';
-
-            canvasContext.beginPath();
-            canvasContext.rect(barWidth, 0, width, height);
-            canvasContext.fill();
-            
-            canvasContext.clip();
-            
-            canvasContext.fillStyle = 'black';
-            canvasContext.fillText(title, textX, textY);
-            
-            canvasContext.restore();
+            setBarSpan(0, proportion * 100);
         }
     }
 
     function mouseSelect(e) {
         let
-            width = $(canvas).width(),
-            left = $(canvas).offset().left,
+            width = $(element).width(),
+            left = $(element).offset().left,
 
             proportion = (e.pageX - left) / width;
 
@@ -154,59 +130,51 @@ export default function CPSlider(minValue, maxValue, centerMode, expMode) {
     }
         
     function pointerDragged(e) {
-        switch (dragMode) {
-            case DRAG_MODE_NORMAL:
+        if (dragMode === DRAG_MODE_NORMAL) {
+            if (e.altKey) {
+                /* Alt was pressed during the drag, so switch to precise mode for the rest of it. Count this move's
+                 * distance as precise already, measured from the last position we handled.
+                 */
+                dragMode = DRAG_MODE_PRECISE;
+                dragPreciseX = dragLastX;
+            } else {
+                dragLastX = e.pageX;
                 mouseSelect(e);
-            break;
-            case DRAG_MODE_PRECISE:
+            }
+        }
+
+        if (dragMode === DRAG_MODE_PRECISE) {
+            let
+                diff = (e.pageX - dragPreciseX) / PRECISE_DRAG_SCALE;
+
+            if (diff !== 0) {
                 let
-                    diff = (e.pageX - dragPreciseX) / PRECISE_DRAG_SCALE;
+                    unrounded = that.value + diff,
+                    rounded = unrounded | 0;
 
-                if (diff !== 0) {
-                    let
-                        unrounded = that.value + diff,
-                        rounded = unrounded | 0;
+                that.setValue(rounded);
 
-                    that.setValue(rounded);
-
-                    /* Tweak the "old mouseX" position such that the fractional part of the value we were unable to set
-                     * will be accumulated
-                     */
-                    dragPreciseX = e.pageX - (unrounded - rounded) * PRECISE_DRAG_SCALE;
-                }
-            break;
+                /* Tweak the "old mouseX" position such that the fractional part of the value we were unable to set
+                 * will be accumulated
+                 */
+                dragPreciseX = e.pageX - (unrounded - rounded) * PRECISE_DRAG_SCALE;
+            }
         }
     }
 
     function pointerUp(e) {
-        if (dragMode !== DRAG_MODE_IDLE) {
-            switch (dragMode) {
-                case DRAG_MODE_NORMAL:
-                    if (e.button === 0) {
-                        dragMode = DRAG_MODE_IDLE;
-                    }
-                    break;
-                case DRAG_MODE_PRECISE:
-                    if (e.button == 2) {
-                        dragMode = DRAG_MODE_IDLE;
-                    }
-                    break;
-                default:
-                    return;
-            }
-
-            if (dragMode === DRAG_MODE_IDLE) {
-                endDrag(e);
-            }
+        // Only releasing the button that started the drag ends it
+        if (dragMode !== DRAG_MODE_IDLE && e.button === dragButton) {
+            endDrag(e);
         }
     }
 
     function endDrag(e) {
         dragMode = DRAG_MODE_IDLE;
-        canvas.removeEventListener("pointermove", pointerDragged);
+        element.removeEventListener("pointermove", pointerDragged);
 
-        if (canvas.hasPointerCapture(e.pointerId)) {
-            canvas.releasePointerCapture(e.pointerId);
+        if (element.hasPointerCapture(e.pointerId)) {
+            element.releasePointerCapture(e.pointerId);
         }
     }
 
@@ -227,76 +195,61 @@ export default function CPSlider(minValue, maxValue, centerMode, expMode) {
 
             // The event listeners might like to update our title property at this point to reflect the new value
             this.emitEvent('valueChange', [this.value]);
-        
-            if (doneInitialPaint) {
-                paint();
-            } else {
-                // We don't bother to do our canvas dimensioning until we're supplied with an initial value
-                doneInitialPaint = true;
-                this.resize();
-            }
+
+            paint();
         }
     };
-    
+
     /**
      * Get the DOM element for the slider component.
      */
     this.getElement = function() {
-        return canvas;
+        return element;
     };
     
-    this.resize = function() {
-        canvas.width = $(canvas).width() || 150;
-        canvas.height = $(canvas).height() || 20;
-        
-        if (window.devicePixelRatio > 1) {
-            // Assume our width is set to 100% or similar, so we only need to the fix the height
-            canvas.style.height = canvas.height + 'px';
-            
-            canvas.width = canvas.width * window.devicePixelRatio;
-            canvas.height = canvas.height * window.devicePixelRatio;
-        }
-        
-        canvasContext.font = (canvas.height * 0.47) + 'pt sans-serif';
-        
-        paint();
-    };
-    
-    canvas.addEventListener("pointerdown", function(e) {
+    element.addEventListener("pointerdown", function(e) {
         if (dragMode === DRAG_MODE_IDLE) {
-            switch (e.button) {
-                case 0: // Left
-                    dragMode = DRAG_MODE_NORMAL;
-                    mouseSelect(e);
-                break;
-                case 2: // Right
-                    dragMode = DRAG_MODE_PRECISE;
-                    dragPreciseX = e.pageX;
-                break;
-                default:
-                    return;
+            /* Right-dragging is the precise mode, but browsers end a right-button pointer capture as soon as the
+             * pointer leaves the window, so Alt + left-drag does it too.
+             */
+            if (e.button === 2 || e.button === 0 && e.altKey) {
+                dragMode = DRAG_MODE_PRECISE;
+                dragPreciseX = e.pageX;
+            } else if (e.button === 0) {
+                dragMode = DRAG_MODE_NORMAL;
+                dragLastX = e.pageX;
+                mouseSelect(e);
+            } else {
+                return;
             }
 
-            canvas.setPointerCapture(e.pointerId);
-            canvas.addEventListener("pointermove", pointerDragged);
+            dragButton = e.button;
+
+            element.setPointerCapture(e.pointerId);
+            element.addEventListener("pointermove", pointerDragged);
         }
     });
 
-    canvas.addEventListener("pointerup", pointerUp);
-    canvas.addEventListener("lostpointercapture", lostPointerCapture);
-    canvas.addEventListener("pointercancel", lostPointerCapture);
+    element.addEventListener("pointerup", pointerUp);
+    element.addEventListener("lostpointercapture", lostPointerCapture);
+    element.addEventListener("pointercancel", lostPointerCapture);
 
-    canvas.addEventListener("contextmenu", function(e) {
+    element.addEventListener("contextmenu", function(e) {
         e.preventDefault();
     });
 
-    canvas.setAttribute("touch-action", "none");
-    canvas.className = 'chickenpaint-slider';
-    
-    if (!("devicePixelRatio" in window)) {
-        // Old browsers
-        window.devicePixelRatio = 1.0;
-    }
+    // For pointer events polyfills, which can't read the CSS touch-action property
+    element.setAttribute("touch-action", "none");
+    element.className = "chickenpaint-slider";
+    label.className = "chickenpaint-slider-label";
+    bar.className = "chickenpaint-slider-bar";
+    barLabel.className = "chickenpaint-slider-label";
+
+    bar.style.display = "none";
+    bar.appendChild(barLabel);
+
+    element.appendChild(label);
+    element.appendChild(bar);
 }
 
 CPSlider.prototype = Object.create(EventEmitter.prototype);

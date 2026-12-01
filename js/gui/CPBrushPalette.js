@@ -239,12 +239,6 @@ function CPSelectionPanel(controller) {
         wandOptions.style.display = mode === ChickenPaint.M_MAGIC_WAND ? "block" : "none";
         lassoOptions.style.display = mode === ChickenPaint.M_LASSO_SELECTION ? "block" : "none";
         antialiasGroup.style.display = mode === ChickenPaint.M_MAGIC_WAND || mode === ChickenPaint.M_LASSO_SELECTION ? "" : "none";
-
-        // The sliders can't size themselves while they're hidden, so they need resizing once they become visible
-        setTimeout(() => {
-            featherSlider.resize();
-            toleranceSlider.resize();
-        }, 0);
     };
 
     panel.className = "chickenpaint-selection-panel";
